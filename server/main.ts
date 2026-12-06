@@ -1,0 +1,261 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { latestSnapshot, type Worksheet } from "../shared/model.ts";
+import { AgentRunner, type Effort } from "./agentRunner.ts";
+import { checkExportDir, defaultExportDir, exportSnapshot } from "./exporter.ts";
+import { expandHome, listSubfolders, resolveFolder } from "./folder.ts";
+import { WorksheetStore } from "./store.ts";
+import { WorksheetAgent } from "./worksheetAgent.ts";
+
+/**
+ * The worksheet server: a small JSON API, a server-sent event stream per
+ * worksheet, and the page (Vite's dev middleware, or the built files with
+ * NODE_ENV=production).
+ */
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const PORT = Number(process.env.PORT ?? 8795);
+const production = process.env.NODE_ENV === "production";
+const config = {
+  /** The folder whose subfolders the Home page offers. */
+  root: expandHome(process.env.AUTOSPEC_ROOT || join(homedir(), "git")),
+  /** The folder selected by default for new worksheets, if any. */
+  defaultFolder: process.env.AUTOSPEC_FOLDER ? expandHome(process.env.AUTOSPEC_FOLDER) : "",
+};
+
+const store = new WorksheetStore(process.env.AUTOSPEC_WORKSHEETS_DIR || join(root, "data", "worksheets"));
+await store.init();
+const runner = new AgentRunner({
+  model: process.env.AUTOSPEC_MODEL,
+  effort: (process.env.AUTOSPEC_EFFORT || undefined) as Effort | undefined,
+  // Sessions are kept per working directory: keep it fixed, so they resume wherever the server was started from.
+  cwd: root,
+});
+const agent = new WorksheetAgent(store, runner, join(root, "rules"));
+await agent.recover();
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function view(ws: Worksheet) {
+  return { worksheet: ws, running: agent.isRunning(ws.id) };
+}
+
+async function body<T>(req: IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  try {
+    return (chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}) as T;
+  } catch {
+    throw new HttpError(400, "The request body isn't JSON.");
+  }
+}
+
+function send(res: ServerResponse, status: number, data: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(data));
+}
+
+function str(v: unknown, what: string, max = 20_000): string {
+  if (typeof v !== "string" || !v.trim()) throw new HttpError(400, `${what} is required.`);
+  if (v.length > max) throw new HttpError(400, `${what} is too long.`);
+  return v.trim();
+}
+
+async function worksheetOr404(id: string): Promise<Worksheet> {
+  try {
+    return await store.get(id);
+  } catch {
+    throw new HttpError(404, "No such worksheet.");
+  }
+}
+
+/** Runs an agent action, reporting "busy" or a refused action as 409. */
+async function act(fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+  } catch (err) {
+    throw new HttpError(409, err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  const method = req.method ?? "GET";
+  if (path === "/api/config" && method === "GET") return send(res, 200, config);
+  if (path === "/api/folders" && method === "GET") {
+    try {
+      return send(res, 200, { root: config.root, folders: await listSubfolders(config.root) });
+    } catch (err) {
+      throw new HttpError(502, `Couldn't list the folders in ${config.root}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list());
+  if (path === "/api/worksheets" && method === "POST") {
+    const b = await body<{ title?: string; folder?: string; prompt?: string }>(req);
+    const folder = await resolveFolder(str(b.folder ?? config.defaultFolder, "A folder", 4096)).catch((err: Error) => {
+      throw new HttpError(400, err.message);
+    });
+    const prompt = str(b.prompt, "A prompt");
+    const title = (b.title?.trim() || prompt.split(/\s+/).slice(0, 8).join(" ")).slice(0, 120);
+    const ws = await store.create(title, folder, defaultExportDir(title));
+    await act(() => agent.startRound(ws.id, prompt));
+    return send(res, 201, view(await store.get(ws.id)));
+  }
+
+  const wf = path.match(/^\/api\/worksheets\/([0-9a-f-]{36})\/wireframes\/([0-9a-f-]{36})\/([a-z0-9][a-z0-9-]*)$/);
+  if (wf && method === "GET") {
+    const ws = await worksheetOr404(wf[1]!);
+    const round = ws.rounds.find((r) => r.id === wf[2]);
+    const source = ws.snapshots.find((s) => s.id === round?.snapshotId) ?? round?.draft;
+    const wireframe = source?.wireframes.find((w) => w.key === wf[3]);
+    if (!wireframe) throw new HttpError(404, "No such wireframe.");
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      // Agent-written HTML: no network, and a sandbox (its own opaque origin) even when opened in a tab of its own.
+      "content-security-policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; sandbox allow-scripts allow-forms allow-modals",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
+    res.end(wireframe.html);
+    return;
+  }
+
+  const m = path.match(/^\/api\/worksheets\/([0-9a-f-]{36})(\/[a-z]+)?$/);
+  if (!m) throw new HttpError(404, "Not found.");
+  const id = m[1]!;
+  const sub = m[2] ?? "";
+  const ws = await worksheetOr404(id);
+
+  if (sub === "" && method === "GET") return send(res, 200, view(ws));
+  if (sub === "" && method === "PATCH") {
+    const b = await body<{ title?: string }>(req);
+    const title = str(b.title, "A title", 120);
+    await store.update(id, (w) => void (w.title = title));
+    return send(res, 200, view(await store.get(id)));
+  }
+  if (sub === "/events" && method === "GET") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    const write = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    write("worksheet", view(ws));
+    // The running flag changes after the last save of a step, so send it again shortly after each change.
+    let lastRunning = agent.isRunning(id);
+    const poll = setInterval(() => {
+      const now = agent.isRunning(id);
+      if (now !== lastRunning) {
+        lastRunning = now;
+        void store.get(id).then((w) => write("worksheet", view(w)));
+      }
+    }, 500);
+    const stop = store.subscribe(
+      id,
+      (w) => write("worksheet", view(w)),
+      (e) => write("activity", e),
+    );
+    const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
+    req.on("close", () => {
+      stop();
+      clearInterval(ping);
+      clearInterval(poll);
+    });
+    return;
+  }
+  if (sub === "/rounds" && method === "POST") {
+    const b = await body<{ prompt?: string }>(req);
+    const prompt = str(b.prompt, "A prompt");
+    await act(() => agent.startRound(id, prompt));
+    return send(res, 202, view(await store.get(id)));
+  }
+  if (sub === "/answers" && method === "POST") {
+    const b = await body<{ answers?: Record<string, string>; note?: string }>(req);
+    await act(() => agent.answer(id, b.answers ?? {}, b.note ?? ""));
+    return send(res, 202, view(await store.get(id)));
+  }
+  if (sub === "/retry" && method === "POST") {
+    await act(() => agent.retry(id));
+    return send(res, 202, view(await store.get(id)));
+  }
+  if (sub === "/export" && method === "POST") {
+    const b = await body<{ snapshotId?: string; dir?: string }>(req);
+    const snapshotId = str(b.snapshotId, "A snapshot id", 100);
+    const snap = ws.snapshots.find((s) => s.id === snapshotId);
+    if (!snap) throw new HttpError(404, "No such snapshot.");
+    if (snap.id !== latestSnapshot(ws)?.id) throw new HttpError(409, "Only the latest snapshot can be exported.");
+    let dir: string;
+    let files: number;
+    try {
+      dir = checkExportDir(b.dir ?? ws.exportDir);
+      files = await exportSnapshot(ws, snap, dir);
+    } catch (err) {
+      throw new HttpError(409, err instanceof Error ? err.message : String(err));
+    }
+    await store.update(id, (w) => {
+      w.exportDir = dir;
+      w.snapshots.find((s) => s.id === snapshotId)!.export = { at: new Date().toISOString(), dir, files };
+    });
+    return send(res, 200, view(await store.get(id)));
+  }
+  if (sub === "/positions" && method === "PUT") {
+    const b = await body<{ positions?: Record<string, { x: number; y: number }> }>(req);
+    const positions = Object.fromEntries(
+      Object.entries(b.positions ?? {}).filter(([, p]) => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map(([k, p]) => [k, { x: p.x, y: p.y }]),
+    );
+    await store.update(id, (w) => void Object.assign(w.positions, positions));
+    return send(res, 204, null);
+  }
+  throw new HttpError(404, "Not found.");
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json",
+};
+
+async function serveBuilt(res: ServerResponse, path: string): Promise<void> {
+  const dist = join(root, "dist");
+  const file = normalize(join(dist, path === "/" ? "index.html" : path));
+  const target = file.startsWith(dist) ? file : join(dist, "index.html");
+  try {
+    const data = await readFile(target);
+    res.writeHead(200, { "content-type": MIME[extname(target)] ?? "application/octet-stream" });
+    res.end(data);
+  } catch {
+    const data = await readFile(join(dist, "index.html"));
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(data);
+  }
+}
+
+const vite = production
+  ? null
+  : await (await import("vite")).createServer({ root, server: { middlewareMode: true }, appType: "spa" });
+
+const server = createServer((req, res) => {
+  const path = new URL(req.url ?? "/", "http://localhost").pathname;
+  if (path.startsWith("/api/")) {
+    api(req, res, path).catch((err: unknown) => {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status === 500) console.error(err);
+      if (!res.headersSent) send(res, status, { error: err instanceof Error ? err.message : String(err) });
+      else res.end();
+    });
+    return;
+  }
+  if (vite) vite.middlewares(req, res);
+  else void serveBuilt(res, path);
+});
+
+server.listen(PORT, () => console.log(`Autospec on http://localhost:${PORT}`));

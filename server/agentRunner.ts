@@ -1,0 +1,146 @@
+import { query, type McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+
+/**
+ * One Claude Agent SDK run on the user's Claude Code login, with only the
+ * tools of an in-process MCP server of the caller's own: no file, shell or
+ * web tools, and none of the user's own MCP servers, settings or hooks. A run
+ * can resume an earlier session, which is how the worksheet's conversation
+ * continues across the user's answers and rounds.
+ */
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AgentRunnerOptions {
+  model?: string;
+  effort?: Effort;
+  timeoutMs?: number;
+  /**
+   * The session's working directory. Claude Code keeps sessions per working
+   * directory, so it must stay the same for a session to be resumed.
+   */
+  cwd: string;
+}
+
+export const DEFAULT_MODEL = "claude-opus-5-5";
+
+export interface AgentJob {
+  label: string;
+  systemPrompt: string;
+  prompt: string;
+  ownServer: McpSdkServerConfigWithInstance;
+  /** The full names of the tools the run may call (mcp__<server>__<tool>). */
+  ownTools: readonly string[];
+  /** A session to continue, from an earlier run's result. */
+  resume?: string;
+  maxTurns?: number;
+  /** Each tool call and failure, in a few words, as it happens. */
+  onActivity?: (line: string) => void;
+  /** The agent's text between tool calls. */
+  onText?: (text: string) => void;
+}
+
+export interface AgentResult {
+  /** The agent's last message. */
+  result: string;
+  sessionId: string;
+  costUsd: number;
+}
+
+export function mayUseTool(toolName: string, ownTools: readonly string[]): boolean {
+  return ownTools.includes(toolName);
+}
+
+export class AgentRunner {
+  readonly model: string;
+  readonly effort: Effort;
+  readonly timeoutMs: number;
+  private readonly cwd: string;
+
+  constructor(opts: AgentRunnerOptions) {
+    this.model = opts.model || DEFAULT_MODEL;
+    this.effort = opts.effort ?? "medium";
+    this.timeoutMs = opts.timeoutMs ?? 15 * 60_000;
+    this.cwd = opts.cwd;
+  }
+
+  async run(job: AgentJob): Promise<AgentResult> {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), this.timeoutMs);
+    const say = job.onActivity ?? (() => {});
+    let sessionId = job.resume ?? "";
+    const ownName = job.ownServer.name;
+    const short = (name: string) => name.replace(`mcp__${ownName}__`, "");
+    try {
+      const run = query({
+        prompt: job.prompt,
+        options: {
+          model: this.model,
+          effort: this.effort,
+          systemPrompt: job.systemPrompt,
+          cwd: this.cwd,
+          // None of the user's or the folder's Claude Code settings: no MCP servers, CLAUDE.md or hooks.
+          settingSources: [],
+          settings: { disableAllHooks: true },
+          tools: [],
+          mcpServers: { [ownName]: job.ownServer },
+          permissionMode: "default",
+          canUseTool: async (toolName, input) =>
+            mayUseTool(toolName, job.ownTools)
+              ? { behavior: "allow" as const, updatedInput: input }
+              : { behavior: "deny" as const, message: `Use only the ${ownName} tools.` },
+          maxTurns: job.maxTurns ?? 80,
+          resume: job.resume,
+          abortController: abort,
+        },
+      });
+      const calls = new Map<string, string>();
+      for await (const m of run) {
+        if (m.type === "system" && m.subtype === "init") {
+          sessionId = m.session_id;
+        } else if (m.type === "assistant") {
+          for (const block of m.message.content) {
+            if (block.type === "tool_use") {
+              calls.set(block.id, block.name);
+              say(describeCall(short(block.name), block.input));
+            } else if (block.type === "text" && block.text.trim()) {
+              job.onText?.(block.text.trim());
+            }
+          }
+        } else if (m.type === "user" && Array.isArray(m.message.content)) {
+          for (const block of m.message.content) {
+            if (block.type === "tool_result" && block.is_error) {
+              const said = typeof block.content === "string" ? block.content : (block.content ?? []).map((c) => ("text" in c ? c.text : "")).join(" ");
+              say(`${short(calls.get(block.tool_use_id) ?? "tool")} failed: ${said.replace(/\s+/g, " ").slice(0, 200)}`);
+            }
+          }
+        } else if (m.type === "result") {
+          sessionId = m.session_id || sessionId;
+          if (m.subtype !== "success") throw new Error(`The agent stopped: ${m.subtype}`);
+          if (m.is_error) throw new Error(m.result.trim() || "The agent stopped with an error");
+          return { result: m.result.trim(), sessionId, costUsd: m.total_cost_usd };
+        }
+      }
+      throw new Error("The agent ended without a result");
+    } catch (err) {
+      throw new Error(
+        abort.signal.aborted
+          ? `The agent took longer than ${Math.round(this.timeoutMs / 60_000)} minutes`
+          : err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/** A tool call in a few words, for the activity feed. */
+function describeCall(name: string, input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (name === "list_files") return `Listing ${i.path || "the folder"}`;
+  if (name === "read_file") return `Reading ${i.path ?? "a file"}`;
+  if (name === "search_files") return `Searching for "${i.pattern ?? ""}"${i.path ? ` in ${i.path}` : ""}`;
+  if (name === "upsert_requirements_doc") return `Writing requirements "${(i.doc as { title?: string } | undefined)?.title ?? ""}"`;
+  if (name === "upsert_architecture_doc") return `Writing architecture "${(i.doc as { title?: string } | undefined)?.title ?? ""}"`;
+  if (name === "upsert_wireframe") return `Drawing wireframe "${(i.wireframe as { title?: string } | undefined)?.title ?? ""}"`;
+  return name;
+}
