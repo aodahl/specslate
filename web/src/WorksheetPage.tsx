@@ -84,7 +84,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           <ReactFlowProvider>
             <Canvas />
           </ReactFlowProvider>
-          {openDoc && <DocPanel worksheet={ws} open={openDoc} onClose={() => setOpenDoc(null)} />}
+          {openDoc && <DocPanel worksheet={ws} features={view.features} open={openDoc} onClose={() => setOpenDoc(null)} />}
           <ChatPanel worksheet={ws} running={view.running} activity={activity} />
         </div>
         {openWireframe && <WireframeViewer worksheet={ws} open={openWireframe} onOpen={setOpenWireframe} onClose={closeWireframe} />}

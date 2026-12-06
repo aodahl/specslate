@@ -1,8 +1,11 @@
 import { mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, normalize, sep } from "node:path";
-import type { Snapshot, Worksheet } from "../shared/model.ts";
+import { dirname, isAbsolute, join, normalize, posix, sep } from "node:path";
+import { relatedName, type FeatureSummary, type RelatedDoc, type Snapshot, type Worksheet } from "../shared/model.ts";
 import { architectureMarkdown, requirementsMarkdown } from "../shared/markdown.ts";
 import { isInside } from "./folder.ts";
+import { slug } from "../shared/slug.ts";
+
+export { slug };
 
 /**
  * Exporting a snapshot: its documents as Markdown and its wireframes as HTML,
@@ -30,24 +33,6 @@ interface Manifest {
   files: string[];
 }
 
-/** A folder name from a title: lowercase words joined by dashes. */
-export function slug(title: string): string {
-  const words = title
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .split(" ")
-    .filter(Boolean);
-  let out = "";
-  for (const w of words) {
-    if (out && out.length + 1 + w.length > 48) break;
-    out = out ? `${out}-${w}` : w.slice(0, 48);
-  }
-  return out || "worksheet";
-}
-
 export function defaultExportDir(title: string): string {
   return `specs/${slug(title)}`;
 }
@@ -65,7 +50,7 @@ export function checkExportDir(dir: string): string {
 }
 
 /** The files of a snapshot's export, by path relative to the export folder. */
-export function exportFiles(ws: Worksheet, snap: Snapshot): Map<string, string> {
+export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSummary[] = [], exportDir = ws.exportDir): Map<string, string> {
   const files = new Map<string, string>();
   const docPath = new Map<string, string>([
     ...snap.requirements.map((d) => [d.key, `requirements/${d.key}.md`] as const),
@@ -75,8 +60,17 @@ export function exportFiles(ws: Worksheet, snap: Snapshot): Map<string, string> 
   // From architecture/<key>.md, the other documents are one folder up.
   const link = (key: string) => (docPath.has(key) ? `[${titles.get(key)}](../${docPath.get(key)})` : key);
 
-  for (const d of snap.requirements) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${requirementsMarkdown(d)}`);
-  for (const d of snap.architecture) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${architectureMarkdown(d, link)}`);
+  // A document in another feature, linked where that feature exports to. Both export folders are relative to the project folder.
+  const related = (from: string) => (r: RelatedDoc) => {
+    const f = features.find((x) => x.id === r.feature);
+    const d = f?.docs.find((x) => x.key === r.key);
+    if (!f || !d) return relatedName(r, features);
+    const target = posix.join(f.exportDir, d.kind, `${d.key}.md`);
+    return `[${relatedName(r, features)}](${posix.relative(posix.dirname(posix.join(exportDir, from)), target)})`;
+  };
+
+  for (const d of snap.requirements) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${requirementsMarkdown(d, related(docPath.get(d.key)!))}`);
+  for (const d of snap.architecture) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${architectureMarkdown(d, link, related(docPath.get(d.key)!))}`);
   for (const w of snap.wireframes) files.set(`wireframes/${w.key}.html`, w.html);
 
   const docTitle = new Map(snap.requirements.map((d) => [d.key, d.title]));
@@ -111,7 +105,7 @@ export function exportFiles(ws: Worksheet, snap: Snapshot): Map<string, string> 
  * Writes a snapshot's export into a folder inside the worksheet's folder.
  * Returns how many files it wrote.
  */
-export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: string): Promise<number> {
+export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: string, features: FeatureSummary[] = []): Promise<number> {
   const dir = checkExportDir(exportDir);
   const root = await realpath(ws.folder).catch(() => {
     throw new Error(`The worksheet's folder ${ws.folder} is gone.`);
@@ -130,7 +124,7 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
     throw new Error(`${dir} already holds files autospec didn't write. Choose an empty or new folder.`);
   }
 
-  const files = exportFiles(ws, snap);
+  const files = exportFiles(ws, snap, features, dir);
   for (const [rel, content] of files) {
     const file = join(realTarget, ...rel.split("/"));
     await mkdir(dirname(file), { recursive: true });

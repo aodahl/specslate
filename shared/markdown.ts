@@ -1,4 +1,4 @@
-import type { ArchitectureDoc, RequirementsDoc, Term } from "./model.ts";
+import type { ArchitectureDoc, RelatedDoc, RequirementsDoc, Term } from "./model.ts";
 
 /** Documents as Markdown, for copying and exporting. */
 
@@ -6,7 +6,16 @@ function terms(list: Term[]): string {
   return list.length ? list.map((t) => `* **${t.term}**: ${t.definition}`).join("\n") : "_None yet._";
 }
 
-export function requirementsMarkdown(doc: RequirementsDoc): string {
+/** How a document refers to a document in another feature: a name by default, or a link in an export. */
+export type RelatedRef = (r: RelatedDoc) => string;
+
+const plainRelated: RelatedRef = (r) => `${r.feature}/${r.key}`;
+
+function relatedLine(list: RelatedDoc[] | undefined, ref: RelatedRef): string[] {
+  return list?.length ? [`**Related:** ${list.map(ref).join(", ")}`] : [];
+}
+
+export function requirementsMarkdown(doc: RequirementsDoc, related: RelatedRef = plainRelated): string {
   const reqs = doc.requirements
     .map((r) =>
       [
@@ -20,7 +29,8 @@ export function requirementsMarkdown(doc: RequirementsDoc): string {
       ].join("\n"),
     )
     .join("\n\n");
-  return ["## Overview", "", doc.overview, "", "## Terminology", "", terms(doc.terminology), "", "## Requirements", "", reqs, ""].join("\n");
+  const rel = relatedLine(doc.related, related);
+  return ["## Overview", "", doc.overview, "", ...(rel.length ? [...rel, ""] : []), "## Terminology", "", terms(doc.terminology), "", "## Requirements", "", reqs, ""].join("\n");
 }
 
 /**
@@ -29,7 +39,7 @@ export function requirementsMarkdown(doc: RequirementsDoc): string {
  */
 export type DocRef = (key: string) => string;
 
-export function architectureMarkdown(doc: ArchitectureDoc, ref: DocRef = (k) => k): string {
+export function architectureMarkdown(doc: ArchitectureDoc, ref: DocRef = (k) => k, related: RelatedRef = plainRelated): string {
   const adrs = doc.adrs
     .map((a) =>
       [
@@ -44,6 +54,7 @@ export function architectureMarkdown(doc: ArchitectureDoc, ref: DocRef = (k) => 
   const relations = [
     ...(doc.parent ? [`**Part of:** ${ref(doc.parent)}`] : []),
     ...(doc.supports.length ? [`**Supports:** ${doc.supports.map(ref).join(", ")}`] : []),
+    ...relatedLine(doc.related, related),
   ];
   return [
     "## Capability Summary",

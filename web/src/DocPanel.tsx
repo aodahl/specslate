@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ArchitectureDoc, RequirementsDoc, Term, Worksheet } from "../../shared/model.ts";
+import { relatedName, type ArchitectureDoc, type FeatureSummary, type RelatedDoc, type RequirementsDoc, type Term, type Worksheet } from "../../shared/model.ts";
 import { architectureMarkdown, requirementsMarkdown } from "../../shared/markdown.ts";
 
 export interface OpenDoc {
@@ -8,7 +8,7 @@ export interface OpenDoc {
 }
 
 /** One document in full. */
-export function DocPanel({ worksheet, open, onClose }: { worksheet: Worksheet; open: OpenDoc; onClose: () => void }) {
+export function DocPanel({ worksheet, features, open, onClose }: { worksheet: Worksheet; features: FeatureSummary[]; open: OpenDoc; onClose: () => void }) {
   const round = worksheet.rounds.find((r) => r.id === open.roundId);
   const snapshot = worksheet.snapshots.find((s) => s.id === round?.snapshotId);
   const source = snapshot ?? round?.draft;
@@ -18,7 +18,8 @@ export function DocPanel({ worksheet, open, onClose }: { worksheet: Worksheet; o
   if (!req && !arch) return null;
 
   const titles = new Map([...(source?.requirements ?? []), ...(source?.architecture ?? [])].map((d) => [d.key, d.title]));
-  const markdown = req ? requirementsMarkdown(req) : architectureMarkdown(arch!, (k) => titles.get(k) ?? k);
+  const named = (r: RelatedDoc) => relatedName(r, features);
+  const markdown = req ? requirementsMarkdown(req, named) : architectureMarkdown(arch!, (k) => titles.get(k) ?? k, named);
 
   return (
     <div className="doc-panel" role="dialog" aria-label={(req ?? arch)!.title}>
@@ -42,6 +43,7 @@ export function DocPanel({ worksheet, open, onClose }: { worksheet: Worksheet; o
       </div>
       <div className="doc-panel-body">
         {req ? <RequirementsView doc={req} /> : <ArchitectureView doc={arch!} titles={titles} />}
+        <Related list={(req ?? arch)!.related} name={named} />
       </div>
     </div>
   );
@@ -130,5 +132,20 @@ function ArchitectureView({ doc, titles }: { doc: ArchitectureDoc; titles: Map<s
         </details>
       ))}
     </article>
+  );
+}
+
+/** Documents in other features of the project that this one relates to. */
+function Related({ list, name }: { list?: RelatedDoc[]; name: (r: RelatedDoc) => string }) {
+  if (!list?.length) return null;
+  return (
+    <>
+      <h3>Related features</h3>
+      <ul>
+        {list.map((r) => (
+          <li key={`${r.feature}/${r.key}`}>{name(r)}</li>
+        ))}
+      </ul>
+    </>
   );
 }

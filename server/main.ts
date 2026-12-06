@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { latestSnapshot, type Worksheet } from "../shared/model.ts";
 import { AgentRunner, type Effort } from "./agentRunner.ts";
 import { checkExportDir, defaultExportDir, exportSnapshot } from "./exporter.ts";
+import { otherFeatures } from "./features.ts";
 import { expandHome, listSubfolders, resolveFolder } from "./folder.ts";
 import { WorksheetStore } from "./store.ts";
 import { WorksheetAgent } from "./worksheetAgent.ts";
@@ -59,8 +60,9 @@ class HttpError extends Error {
   }
 }
 
-function view(ws: Worksheet) {
-  return { worksheet: ws, running: agent.isRunning(ws.id) };
+/** A worksheet as the page gets it: with whether the agent is running, and the folder's other features. */
+async function view(ws: Worksheet) {
+  return { worksheet: ws, running: agent.isRunning(ws.id), features: await otherFeatures(store, ws) };
 }
 
 async function body<T>(req: IncomingMessage): Promise<T> {
@@ -119,11 +121,14 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       throw new HttpError(400, err.message);
     });
     const prompt = str(b.prompt, "A prompt");
-    const title = (b.title?.trim() || prompt.split(/\s+/).slice(0, 8).join(" ")).slice(0, 120);
+    const title = str(b.title, "A feature name", 120);
+    const exportDir = defaultExportDir(title);
     await agent.recover(await store.open(folder));
-    const ws = await store.create(title, folder, defaultExportDir(title));
+    const clash = (await store.list(folder)).find((s) => s.title.toLowerCase() === title.toLowerCase() || s.exportDir === exportDir);
+    if (clash) throw new HttpError(409, `This folder already has a feature "${clash.title}". Open it, or choose another name.`);
+    const ws = await store.create(title, folder, exportDir);
     await act(() => agent.startRound(ws.id, prompt));
-    return send(res, 201, view(await store.get(ws.id)));
+    return send(res, 201, await view(await store.get(ws.id)));
   }
 
   const wf = path.match(/^\/api\/worksheets\/([0-9a-f-]{36})\/wireframes\/([0-9a-f-]{36})\/([a-z0-9][a-z0-9-]*)$/);
@@ -151,29 +156,34 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const sub = m[2] ?? "";
   const ws = await worksheetOr404(id, await openFolder(req));
 
-  if (sub === "" && method === "GET") return send(res, 200, view(ws));
+  if (sub === "" && method === "GET") return send(res, 200, await view(ws));
   if (sub === "" && method === "PATCH") {
     const b = await body<{ title?: string }>(req);
     const title = str(b.title, "A title", 120);
     await store.update(id, (w) => void (w.title = title));
-    return send(res, 200, view(await store.get(id)));
+    return send(res, 200, await view(await store.get(id)));
   }
   if (sub === "/events" && method === "GET") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     const write = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    write("worksheet", view(ws));
+    // Views are built one at a time, so they arrive in the order of the changes.
+    let queue = Promise.resolve();
+    const sendView = (w: Worksheet) => {
+      queue = queue.then(async () => void write("worksheet", await view(w))).catch(() => undefined);
+    };
+    sendView(ws);
     // The running flag changes after the last save of a step, so send it again shortly after each change.
     let lastRunning = agent.isRunning(id);
     const poll = setInterval(() => {
       const now = agent.isRunning(id);
       if (now !== lastRunning) {
         lastRunning = now;
-        void store.get(id).then((w) => write("worksheet", view(w)));
+        void store.get(id).then(sendView);
       }
     }, 500);
     const stop = store.subscribe(
       id,
-      (w) => write("worksheet", view(w)),
+      sendView,
       (e) => write("activity", e),
     );
     const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
@@ -188,16 +198,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const b = await body<{ prompt?: string }>(req);
     const prompt = str(b.prompt, "A prompt");
     await act(() => agent.startRound(id, prompt));
-    return send(res, 202, view(await store.get(id)));
+    return send(res, 202, await view(await store.get(id)));
   }
   if (sub === "/answers" && method === "POST") {
     const b = await body<{ answers?: Record<string, string>; note?: string }>(req);
     await act(() => agent.answer(id, b.answers ?? {}, b.note ?? ""));
-    return send(res, 202, view(await store.get(id)));
+    return send(res, 202, await view(await store.get(id)));
   }
   if (sub === "/retry" && method === "POST") {
     await act(() => agent.retry(id));
-    return send(res, 202, view(await store.get(id)));
+    return send(res, 202, await view(await store.get(id)));
   }
   if (sub === "/export" && method === "POST") {
     const b = await body<{ snapshotId?: string; dir?: string }>(req);
@@ -209,7 +219,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     let files: number;
     try {
       dir = checkExportDir(b.dir ?? ws.exportDir);
-      files = await exportSnapshot(ws, snap, dir);
+      files = await exportSnapshot(ws, snap, dir, await otherFeatures(store, ws));
     } catch (err) {
       throw new HttpError(409, err instanceof Error ? err.message : String(err));
     }
@@ -217,7 +227,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       w.exportDir = dir;
       w.snapshots.find((s) => s.id === snapshotId)!.export = { at: new Date().toISOString(), dir, files };
     });
-    return send(res, 200, view(await store.get(id)));
+    return send(res, 200, await view(await store.get(id)));
   }
   if (sub === "/positions" && method === "PUT") {
     const b = await body<{ positions?: Record<string, { x: number; y: number }> }>(req);

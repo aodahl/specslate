@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { WorksheetSummary } from "../../shared/model.ts";
 import { api, type FolderChoice } from "./api.ts";
 import { navigate } from "./App.tsx";
+import { slug } from "../../shared/slug.ts";
 
 const EXAMPLE =
   "A web app where a small team plans weekly meals together: anyone can suggest recipes, the team votes, and the app builds one shared shopping list from the winning recipes.";
@@ -16,6 +17,7 @@ export function Home({ folder: routeFolder }: { folder: string }) {
   const [folder, setFolder] = useState(routeFolder);
   const [sheets, setSheets] = useState<WorksheetSummary[] | null>(null);
   const [prompt, setPrompt] = useState("");
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export function Home({ folder: routeFolder }: { folder: string }) {
     setBusy(true);
     setError(null);
     try {
-      const { worksheet } = await api.create(prompt, folder);
+      const { worksheet } = await api.create(prompt, folder, name);
       navigate(worksheet);
     } catch (err) {
       setError((err as Error).message);
@@ -77,14 +79,14 @@ export function Home({ folder: routeFolder }: { folder: string }) {
         <>
           <section>
             <h2>
-              Worksheets in <span title={folder}>{baseName(folder)}</span>
+              Features in <span title={folder}>{baseName(folder)}</span>
             </h2>
             {listError ? (
               <p className="error">{listError}</p>
             ) : sheets === null ? (
               <p className="muted">Loading…</p>
             ) : sheets.length === 0 ? (
-              <p className="muted">No worksheets in this folder yet. They are saved in .autospec/worksheets/.</p>
+              <p className="muted">No features in this folder yet. Each one is saved as a worksheet in .autospec/worksheets/.</p>
             ) : (
               <ul className="sheet-list">
                 {sheets.map((s) => (
@@ -101,7 +103,21 @@ export function Home({ folder: routeFolder }: { folder: string }) {
 
           {!listError && (
             <form className="card new-sheet" onSubmit={start}>
-              <label htmlFor="prompt">New worksheet: what do you want to build?</label>
+              <div className="row">
+                <label htmlFor="feature-name" className="inline">
+                  New feature
+                </label>
+                <input
+                  id="feature-name"
+                  className="feature-name"
+                  value={name}
+                  maxLength={120}
+                  placeholder="Feature name, e.g. Shared shopping list"
+                  onChange={(e) => setName(e.target.value)}
+                />
+                {name.trim() && <span className="muted small-text">Exports to specs/{slug(name)}</span>}
+              </div>
+              <label htmlFor="prompt">What should it do?</label>
               <textarea
                 id="prompt"
                 rows={6}
@@ -109,7 +125,7 @@ export function Home({ folder: routeFolder }: { folder: string }) {
                 placeholder={EXAMPLE}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim()) void start(e);
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim() && name.trim()) void start(e);
                 }}
               />
               <div className="row">
@@ -119,8 +135,8 @@ export function Home({ folder: routeFolder }: { folder: string }) {
                     Use the example
                   </button>
                 )}
-                <button type="submit" disabled={busy || !prompt.trim()}>
-                  {busy ? "Starting…" : "Start worksheet"}
+                <button type="submit" disabled={busy || !prompt.trim() || !name.trim()}>
+                  {busy ? "Starting…" : "Start feature"}
                 </button>
               </div>
               {error && <p className="error">{error}</p>}

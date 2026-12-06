@@ -55,6 +55,14 @@ export interface Requirement {
   criteria: AcceptanceCriterion[];
 }
 
+/** A document in another feature (worksheet) of the same project folder. */
+export interface RelatedDoc {
+  /** The other feature's worksheet id. */
+  feature: string;
+  /** The document's key in that feature's latest snapshot. */
+  key: string;
+}
+
 export interface RequirementsDoc {
   /** Stable key within the worksheet, kept across snapshots (e.g. "req-checkout"). */
   key: string;
@@ -63,6 +71,8 @@ export interface RequirementsDoc {
   overview: string;
   terminology: Term[];
   requirements: Requirement[];
+  /** Documents in other features this one depends on or overlaps with. */
+  related?: RelatedDoc[];
 }
 
 export interface Adr {
@@ -85,6 +95,8 @@ export interface ArchitectureDoc {
   supports: string[];
   /** Key of the parent architecture document, for a child document. */
   parent?: string;
+  /** Documents in other features this one depends on or builds on. */
+  related?: RelatedDoc[];
 }
 
 /**
@@ -217,10 +229,21 @@ export interface Worksheet {
   positions: Record<string, { x: number; y: number }>;
 }
 
+/** Another feature of the same folder, as a worksheet shows it: its name and latest documents. */
+export interface FeatureSummary {
+  id: string;
+  title: string;
+  exportDir: string;
+  /** The latest snapshot's summary, if it has one. */
+  summary?: string;
+  docs: { key: string; title: string; kind: "requirements" | "architecture" }[];
+}
+
 export interface WorksheetSummary {
   id: string;
   title: string;
   folder: string;
+  exportDir: string;
   updatedAt: string;
   rounds: number;
   snapshots: number;
@@ -238,4 +261,11 @@ export function latestSnapshot(ws: Worksheet): Snapshot | undefined {
 
 export function currentRound(ws: Worksheet): Round | undefined {
   return ws.rounds[ws.rounds.length - 1];
+}
+
+/** A related document as "Feature › Document", for showing and copying. */
+export function relatedName(r: RelatedDoc, features: FeatureSummary[]): string {
+  const f = features.find((x) => x.id === r.feature);
+  const d = f?.docs.find((x) => x.key === r.key);
+  return f ? `${f.title} › ${d?.title ?? r.key}` : `${r.feature}/${r.key}`;
 }

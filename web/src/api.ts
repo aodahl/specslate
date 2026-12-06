@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import type { ActivityEvent, Worksheet, WorksheetSummary } from "../../shared/model.ts";
+import type { ActivityEvent, FeatureSummary, Worksheet, WorksheetSummary } from "../../shared/model.ts";
 
 export interface WorksheetView {
   worksheet: Worksheet;
   running: boolean;
+  /** The other features (worksheets) in the same folder. */
+  features: FeatureSummary[];
 }
 
 export interface FolderChoice {
@@ -46,7 +48,7 @@ export const api = {
   config: () => call<Config>("GET", "/api/config"),
   folders: () => call<{ root: string; folders: FolderChoice[] }>("GET", "/api/folders"),
   list: (folder: string) => call<WorksheetSummary[]>("GET", `/api/worksheets?folder=${encodeURIComponent(folder)}`),
-  create: (prompt: string, folder: string, title?: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, folder, title }),
+  create: (prompt: string, folder: string, title: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, folder, title }),
   rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
   prompt: (ws: WorksheetRef, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt }),
   answer: (ws: WorksheetRef, answers: Record<string, string>, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/answers"), { answers, note }),

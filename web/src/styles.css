@@ -954,3 +954,6 @@ a.button.small {
 .folder-row input.folder-path {
   width: 360px;
 }
+.new-sheet input.feature-name {
+  width: 320px;
+}

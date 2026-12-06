@@ -6,6 +6,8 @@ import { DecisionSource, MessageRole, RoundStatus, latestSnapshot, type Round, t
 import type { AgentRunner } from "./agentRunner.ts";
 import { MANIFEST } from "./exporter.ts";
 import { FolderReader } from "./folder.ts";
+import { checkRelated, featuresPrompt, otherFeatures } from "./features.ts";
+import type { FeatureSummary } from "../shared/model.ts";
 import { loadRules, rulesPrompt, type Rule } from "./rules.ts";
 import { checkDraft, checkWireframeHtml, draftFrom, takeSnapshot, type Draft } from "./snapshots.ts";
 import type { WorksheetStore } from "./store.ts";
@@ -26,6 +28,7 @@ const ROUND_TOOLS = [
   "list_files",
   "read_file",
   "search_files",
+  "read_feature",
   "ask_questions",
   "record_decisions",
   "read_draft",
@@ -38,6 +41,10 @@ const ROUND_TOOLS = [
 ].map(own);
 
 const Term = z.object({ term: z.string(), definition: z.string() });
+const Related = z
+  .array(z.object({ feature: z.string().describe("The other feature's id, as listed under Other features."), key: z.string().describe("The document's key in that feature.") }))
+  .optional()
+  .describe("Documents in other features of this project that this one depends on, builds on or overlaps with.");
 const Key = z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes");
 
 const RequirementsDocInput = z.object({
@@ -54,6 +61,7 @@ const RequirementsDocInput = z.object({
       criteria: z.array(z.object({ id: z.string().regex(/^AC-[A-Z0-9-]+-\d{3}\.\d+$/), text: z.string() })),
     }),
   ),
+  related: Related,
 });
 
 const ArchitectureDocInput = z.object({
@@ -72,6 +80,7 @@ const ArchitectureDocInput = z.object({
   ),
   supports: z.array(Key).describe("Keys of the requirements documents in the draft whose behavior this document's decisions enable or constrain."),
   parent: Key.optional().describe("Key of the parent architecture document, for a child document."),
+  related: Related,
 });
 
 const WireframeInput = z.object({
@@ -95,7 +104,7 @@ function problem(t: string) {
 }
 
 /** The parts of the system prompt that don't change with the folder or its rules. */
-function systemPrompt(folder: string, rules: Rule[]): string {
+function systemPrompt(folder: string, rules: Rule[], title: string, features: FeatureSummary[]): string {
   return `You are the Autospec agent. You turn a user's description of a feature or a whole software product into specifications, by leading a short conversation with them. Everything you produce is drawn on a worksheet the user sees: their prompt, then the questions you asked and the decisions made, then the snapshot of documents and wireframes.
 
 # What you write
@@ -110,6 +119,14 @@ The writing rules at the end say how to write each of them and how to ask the us
 
 The worksheet belongs to a folder on the user's machine: ${folder}
 It may hold code, documentation, or specs exported from earlier worksheets (in folders with a ${MANIFEST} file). Read it with list_files, read_file and search_files, with paths relative to the folder. In the first round, look before asking your first questions: learn the product's terms, what exists already and the technology in use, so you don't ask what the folder answers and don't contradict it. Read selectively: READMEs, docs and existing specs first, and code only where it settles a question. The folder is read-only to you: your documents go into the worksheet through your own tools, and the user exports a snapshot when they choose.
+
+# This feature and the project's others
+
+This worksheet is one feature of the project: "${title}". Each worksheet in the project folder is a feature, and this one sits alongside the others below (their latest snapshots).
+
+${featuresPrompt(features)}
+
+Read another feature with read_feature when this one touches it. Reuse its terms, don't specify again what it already covers, and don't contradict its decisions; if this feature needs one of them changed, say so to the user instead. Where a document here depends on, builds on or overlaps with a document there, name that document in its related list.
 
 # How a round goes
 
@@ -181,7 +198,7 @@ export class WorksheetAgent {
     });
     const message = base
       ? `Round ${round.number}. The draft starts as a copy of snapshot ${base.number} (read_draft shows it). The user asks:\n\n${prompt}`
-      : `Round 1 of a new worksheet. The user's prompt:\n\n${prompt}`;
+      : `Round 1 of the new feature "${ws.title}". The user's prompt:\n\n${prompt}`;
     this.step(worksheetId, round.id, message);
   }
 
@@ -244,6 +261,13 @@ export class WorksheetAgent {
     }
   }
 
+  /** Why a document's links to other features can't be kept, or null when they can. */
+  private async checkLinks(worksheetId: string, related: { feature: string; key: string }[] | undefined): Promise<string | null> {
+    if (!related?.length) return null;
+    const ws = await this.store.get(worksheetId);
+    return checkRelated(related, await otherFeatures(this.store, ws), worksheetId);
+  }
+
   private assertIdle(worksheetId: string): void {
     if (this.running.has(worksheetId)) throw new Error("The agent is already working on this worksheet.");
   }
@@ -269,9 +293,10 @@ export class WorksheetAgent {
       const resume = ws.sessionId && ws.sessionHost === this.sessionHost ? ws.sessionId : undefined;
       const fresh = !resume && ws.rounds.some((r) => r.messages.some((m) => m.role === MessageRole.Agent));
       if (fresh) activity("The earlier conversation was on another machine: starting a new one from the worksheet");
+      const features = await otherFeatures(this.store, ws);
       const result = await this.agent.run({
         label: `worksheet ${worksheetId} round ${roundId}`,
-        systemPrompt: systemPrompt(ws.folder, rules),
+        systemPrompt: systemPrompt(ws.folder, rules, ws.title, features),
         prompt: fresh ? `${recap(ws, roundId)}\n\n${message}` : message,
         ownServer: this.roundTools(worksheetId, roundId, new FolderReader(ws.folder)),
         ownTools: ROUND_TOOLS,
@@ -350,6 +375,20 @@ export class WorksheetAgent {
             caseSensitive: z.boolean().optional().describe("Default false."),
           },
           ({ pattern, path, files, caseSensitive }) => reading(() => folder.search(pattern, path ?? ".", files, !caseSensitive)),
+        ),
+        tool(
+          "read_feature",
+          "Read another feature of this project: its latest snapshot's documents, as JSON (wireframes without their HTML).",
+          { id: z.string().describe("The feature's id, as listed under Other features.") },
+          async ({ id }) => {
+            const ws = await this.store.get(worksheetId);
+            if (id === worksheetId || this.store.folderOf(id) !== ws.folder) return problem(`There's no other feature with the id ${id}.`);
+            const other = await this.store.get(id);
+            const snap = latestSnapshot(other);
+            if (!snap) return text(`"${other.title}" has no snapshot yet.`);
+            const wireframes = snap.wireframes.map(({ html: _html, ...rest }) => rest);
+            return text(JSON.stringify({ feature: other.title, snapshot: snap.number, summary: snap.summary, requirements: snap.requirements, architecture: snap.architecture, wireframes }, null, 1));
+          },
         ),
         tool(
           "ask_questions",
@@ -439,6 +478,8 @@ export class WorksheetAgent {
           "Add a requirements document to the draft, or replace the one with the same key. Send the whole document.",
           { doc: RequirementsDocInput },
           async ({ doc }) => {
+            const badLinks = await this.checkLinks(worksheetId, doc.related);
+            if (badLinks) return problem(badLinks);
             const res = await update((r) => {
               const shut = closed(r);
               if (shut) return shut;
@@ -457,6 +498,8 @@ export class WorksheetAgent {
           "Add an architecture document to the draft, or replace the one with the same key. Send the whole document.",
           { doc: ArchitectureDocInput },
           async ({ doc }) => {
+            const badLinks = await this.checkLinks(worksheetId, doc.related);
+            if (badLinks) return problem(badLinks);
             const res = await update((r) => {
               const shut = closed(r);
               if (shut) return shut;

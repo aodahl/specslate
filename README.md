@@ -25,6 +25,12 @@ Each worksheet belongs to a folder on your machine, usually a repository. The st
 - **It can bring its own writing rules** (see below).
 - **Snapshots export into it**, but only when you click **Export**.
 
+## Features
+
+Each worksheet in a folder is one feature of that project. You name it when you start it, and the name must be unique in the folder. Its export folder is `specs/<feature-name>`. A feature can still hold several requirements documents when it is large.
+
+A feature knows about the project's other features. At every step, the agent is told their names, the summaries of their latest snapshots and their documents, and it can read any of them in full. It reuses their terms, doesn't specify again what they already cover, and tells you when this feature would need another one's decision changed. When a document depends on, builds on or overlaps with a document in another feature, it lists it as **Related**. Related links show in the document panel, and in exports they link to the other feature's export folder.
+
 ## Writing rules
 
 The agent follows four Markdown files in [`rules/`](rules/):
@@ -40,7 +46,7 @@ A project folder can replace any of them with a file of the same name in `.autos
 
 ## Exporting
 
-**Export** on the latest snapshot writes it as files into a folder inside the worksheet's folder, `specs/<worksheet-title>` unless you choose another when you export:
+**Export** on the latest snapshot writes it as files into a folder inside the worksheet's folder, `specs/<feature-name>` unless you choose another when you export:
 
 ```
 specs/meal-planner/

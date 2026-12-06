@@ -55,6 +55,7 @@ export class WorksheetStore {
         id: s.id,
         title: s.title,
         folder: s.folder,
+        exportDir: s.exportDir,
         updatedAt: s.updatedAt,
         rounds: s.rounds.length,
         snapshots: s.snapshots.length,
