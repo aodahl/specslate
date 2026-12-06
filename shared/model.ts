@@ -208,6 +208,11 @@ export interface Worksheet {
   snapshots: Snapshot[];
   /** The agent's Claude Agent SDK session, resumed for each step of the conversation. */
   sessionId?: string;
+  /**
+   * The machine and autospec install the session lives on. Sessions are
+   * local, so a worksheet opened anywhere else starts a new one.
+   */
+  sessionHost?: string;
   /** Where the user moved worksheet nodes, by node id. */
   positions: Record<string, { x: number; y: number }>;
 }

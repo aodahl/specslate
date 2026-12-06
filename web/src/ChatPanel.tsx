@@ -28,13 +28,13 @@ export function ChatPanel({ worksheet, running, activity }: { worksheet: Workshe
         {failed && current && (
           <div className="chat-failed">
             <p>The agent stopped: {current.error}</p>
-            <button className="small" onClick={() => void api.retry(worksheet.id)}>
+            <button className="small" onClick={() => void api.retry(worksheet)}>
               Retry
             </button>
           </div>
         )}
       </div>
-      {awaiting && current ? <AnswerForm key={current.questions.length} worksheetId={worksheet.id} round={current} /> : <PromptForm worksheet={worksheet} disabled={running} />}
+      {awaiting && current ? <AnswerForm key={current.questions.length} worksheet={worksheet} round={current} /> : <PromptForm worksheet={worksheet} disabled={running} />}
     </aside>
   );
 }
@@ -69,7 +69,7 @@ function Activity({ activity }: { activity: ActivityEvent[] }) {
   );
 }
 
-function AnswerForm({ worksheetId, round }: { worksheetId: string; round: Round }) {
+function AnswerForm({ worksheet, round }: { worksheet: Worksheet; round: Round }) {
   const open = round.questions.filter((q) => !q.answer);
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(open.map((q) => [q.id, ""])));
   const [note, setNote] = useState("");
@@ -81,7 +81,7 @@ function AnswerForm({ worksheetId, round }: { worksheetId: string; round: Round 
     setBusy(true);
     setError(null);
     try {
-      await api.answer(worksheetId, answers, note);
+      await api.answer(worksheet, answers, note);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -149,7 +149,7 @@ function PromptForm({ worksheet, disabled }: { worksheet: Worksheet; disabled: b
     setBusy(true);
     setError(null);
     try {
-      await api.prompt(worksheet.id, prompt);
+      await api.prompt(worksheet, prompt);
       setPrompt("");
     } catch (err) {
       setError((err as Error).message);

@@ -41,7 +41,7 @@ export function WireframeViewer({ worksheet, open, onOpen, onClose }: { workshee
       </div>
     );
   }
-  const url = wireframeUrl(worksheet.id, open.roundId, wireframe.key, wireframe.html);
+  const url = wireframeUrl(worksheet, open.roundId, wireframe.key, wireframe.html);
   const titleOf = (id: string) => doc?.requirements.find((r) => r.id === id)?.name ?? id;
 
   return (

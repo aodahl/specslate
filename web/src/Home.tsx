@@ -6,18 +6,45 @@ import { navigate } from "./App.tsx";
 const EXAMPLE =
   "A web app where a small team plans weekly meals together: anyone can suggest recipes, the team votes, and the app builds one shared shopping list from the winning recipes.";
 
-/** The start page: a new worksheet from a prompt, and the saved worksheets. */
-export function Home() {
+const LAST_FOLDER = "autospec.folder";
+
+/**
+ * The start page, folder first: choose a project folder, then see its
+ * worksheets (saved in the folder's .autospec/worksheets) or start a new one in it.
+ */
+export function Home({ folder: routeFolder }: { folder: string }) {
+  const [folder, setFolder] = useState(routeFolder);
   const [sheets, setSheets] = useState<WorksheetSummary[] | null>(null);
   const [prompt, setPrompt] = useState("");
-  const [folder, setFolder] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+
+  // Without a folder in the address, start from the last one used, or the server's default.
+  useEffect(() => {
+    if (routeFolder) return setFolder(routeFolder);
+    const last = localStorage.getItem(LAST_FOLDER);
+    if (last) return choose(last);
+    api.config().then((c) => c.defaultFolder && choose(c.defaultFolder), (e: Error) => setError(e.message));
+  }, [routeFolder]);
 
   useEffect(() => {
-    api.config().then((c) => setFolder((f) => f || c.defaultFolder), (e: Error) => setError(e.message));
-    api.list().then(setSheets, (e: Error) => setError(e.message));
-  }, []);
+    setSheets(null);
+    setListError(null);
+    if (!folder) return;
+    let current = true;
+    api.list(folder).then(
+      (list) => current && setSheets(list),
+      (e: Error) => current && setListError(e.message),
+    );
+    return () => void (current = false);
+  }, [folder]);
+
+  function choose(path: string) {
+    setFolder(path);
+    if (path) localStorage.setItem(LAST_FOLDER, path);
+    navigate(null, path);
+  }
 
   async function start(e: FormEvent) {
     e.preventDefault();
@@ -25,7 +52,7 @@ export function Home() {
     setError(null);
     try {
       const { worksheet } = await api.create(prompt, folder);
-      navigate(worksheet.id);
+      navigate(worksheet);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -39,56 +66,69 @@ export function Home() {
         <p>Describe a feature or a whole product. The agent reads your project folder, asks what it needs to know, then writes requirements, architecture decisions and wireframes, and draws each step on a worksheet.</p>
       </header>
 
-      <form className="card new-sheet" onSubmit={start}>
-        <label htmlFor="prompt">What do you want to build?</label>
-        <textarea
-          id="prompt"
-          rows={6}
-          value={prompt}
-          placeholder={EXAMPLE}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim() && folder.trim()) void start(e);
-          }}
-        />
-        <div className="row">
-          <label htmlFor="folder" className="inline">
-            Project folder
-          </label>
-          <FolderPicker value={folder} onChange={setFolder} />
-          <span className="grow" />
-          {!prompt && (
-            <button type="button" className="secondary" onClick={() => setPrompt(EXAMPLE)}>
-              Use the example
-            </button>
-          )}
-          <button type="submit" disabled={busy || !prompt.trim() || !folder.trim()}>
-            {busy ? "Starting…" : "Start worksheet"}
-          </button>
-        </div>
-        {error && <p className="error">{error}</p>}
-      </form>
+      <div className="card row folder-row">
+        <label htmlFor="folder" className="inline">
+          Project folder
+        </label>
+        <FolderPicker value={folder} onChange={choose} />
+      </div>
 
-      <section>
-        <h2>Worksheets</h2>
-        {sheets === null ? (
-          <p className="muted">Loading…</p>
-        ) : sheets.length === 0 ? (
-          <p className="muted">No worksheets yet.</p>
-        ) : (
-          <ul className="sheet-list">
-            {sheets.map((s) => (
-              <li key={s.id}>
-                <a href={`#/w/${s.id}`}>{s.title}</a>
-                <span className="muted">
-                  <span title={s.folder}>{baseName(s.folder)}</span> ·{" "}
-                  {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} · updated {new Date(s.updatedAt).toLocaleString()}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {folder && (
+        <>
+          <section>
+            <h2>
+              Worksheets in <span title={folder}>{baseName(folder)}</span>
+            </h2>
+            {listError ? (
+              <p className="error">{listError}</p>
+            ) : sheets === null ? (
+              <p className="muted">Loading…</p>
+            ) : sheets.length === 0 ? (
+              <p className="muted">No worksheets in this folder yet. They are saved in .autospec/worksheets/.</p>
+            ) : (
+              <ul className="sheet-list">
+                {sheets.map((s) => (
+                  <li key={s.id}>
+                    <a href={`#/w/${s.id}?folder=${encodeURIComponent(s.folder)}`}>{s.title}</a>
+                    <span className="muted">
+                      {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} · updated {new Date(s.updatedAt).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {!listError && (
+            <form className="card new-sheet" onSubmit={start}>
+              <label htmlFor="prompt">New worksheet: what do you want to build?</label>
+              <textarea
+                id="prompt"
+                rows={6}
+                value={prompt}
+                placeholder={EXAMPLE}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim()) void start(e);
+                }}
+              />
+              <div className="row">
+                <span className="grow" />
+                {!prompt && (
+                  <button type="button" className="secondary" onClick={() => setPrompt(EXAMPLE)}>
+                    Use the example
+                  </button>
+                )}
+                <button type="submit" disabled={busy || !prompt.trim()}>
+                  {busy ? "Starting…" : "Start worksheet"}
+                </button>
+              </div>
+              {error && <p className="error">{error}</p>}
+            </form>
+          )}
+        </>
+      )}
+      {!folder && error && <p className="error">{error}</p>}
     </div>
   );
 }
@@ -136,10 +176,7 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (path: str
         value={other ? OTHER : listed ? value : ""}
         disabled={folders === null}
         onChange={(e) => {
-          if (e.target.value === OTHER) {
-            setOther(true);
-            onChange("");
-          } else {
+          if (e.target.value === OTHER) setOther(true); else {
             setOther(false);
             onChange(e.target.value);
           }
@@ -164,12 +201,14 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (path: str
       </select>
       {other && (
         <input
+          key={value}
           className="folder-path"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="/absolute/path/to/folder"
+          defaultValue={value}
+          onBlur={(e) => e.target.value.trim() !== value && onChange(e.target.value.trim())}
+          onKeyDown={(e) => e.key === "Enter" && onChange(e.currentTarget.value.trim())}
+          placeholder="/absolute/path/to/folder, then Enter"
           aria-label="Folder path"
-          autoFocus
+          autoFocus={!value}
         />
       )}
     </>

@@ -4,27 +4,51 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ActivityEvent, Worksheet, WorksheetSummary } from "../shared/model.ts";
 
+/** Where a project folder keeps its worksheets, relative to the folder. */
+export const WORKSHEETS_DIR = ".autospec/worksheets";
+
 /**
- * Worksheets on disk, one JSON file each, with every change announced so the
- * page can follow along. The server is the only writer: all changes go
- * through `update`, which serializes them per worksheet.
+ * Worksheets on disk, one JSON file each in their project folder's
+ * .autospec/worksheets/, with every change announced so the page can follow
+ * along. A folder's worksheets become known when the folder is opened. The
+ * server is the only writer: all changes go through `update`, which
+ * serializes them per worksheet.
  */
 export class WorksheetStore {
   private readonly cache = new Map<string, Worksheet>();
+  /** The project folder of each known worksheet, by id. */
+  private readonly folders = new Map<string, string>();
+  private readonly opened = new Set<string>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly events = new EventEmitter();
 
-  constructor(private readonly dir: string) {
+  constructor() {
     this.events.setMaxListeners(100);
   }
 
-  async init(): Promise<void> {
-    await mkdir(this.dir, { recursive: true });
+  /**
+   * Makes a folder's worksheets known. Returns the ids of the ones that were
+   * new to the store, so the caller can tidy up after a restart.
+   */
+  async open(folder: string): Promise<string[]> {
+    if (this.opened.has(folder)) return [];
+    this.opened.add(folder);
+    const files = await readdir(dir(folder)).catch(() => [] as string[]);
+    const added: string[] = [];
+    for (const f of files) {
+      const id = f.slice(0, -5);
+      if (!f.endsWith(".json") || !isId(id) || this.folders.has(id)) continue;
+      this.folders.set(id, folder);
+      added.push(id);
+    }
+    return added;
   }
 
-  async list(): Promise<WorksheetSummary[]> {
-    const files = (await readdir(this.dir)).filter((f) => f.endsWith(".json"));
-    const sheets = await Promise.all(files.map((f) => this.get(f.slice(0, -5)).catch(() => undefined)));
+  /** A folder's worksheets, most recently changed first. */
+  async list(folder: string): Promise<WorksheetSummary[]> {
+    await this.open(folder);
+    const ids = [...this.folders].filter(([, f]) => f === folder).map(([id]) => id);
+    const sheets = await Promise.all(ids.map((id) => this.get(id).catch(() => undefined)));
     return sheets
       .filter((s): s is Worksheet => !!s)
       .map((s) => ({
@@ -39,6 +63,8 @@ export class WorksheetStore {
   }
 
   async create(title: string, folder: string, exportDir: string): Promise<Worksheet> {
+    await this.open(folder);
+    await mkdir(dir(folder), { recursive: true });
     const now = new Date().toISOString();
     const ws: Worksheet = {
       id: randomUUID(),
@@ -51,15 +77,24 @@ export class WorksheetStore {
       snapshots: [],
       positions: {},
     };
+    this.folders.set(ws.id, folder);
     await this.save(ws);
     return ws;
   }
 
+  /** The project folder a known worksheet belongs to. */
+  folderOf(id: string): string | undefined {
+    return this.folders.get(id);
+  }
+
   async get(id: string): Promise<Worksheet> {
-    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`No worksheet ${id}`);
+    const folder = this.folders.get(id);
+    if (!isId(id) || !folder) throw new Error(`No worksheet ${id}`);
     const cached = this.cache.get(id);
     if (cached) return cached;
-    const ws = JSON.parse(await readFile(this.file(id), "utf8")) as Worksheet;
+    const ws = JSON.parse(await readFile(file(folder, id), "utf8")) as Worksheet;
+    // The file's location says which folder it belongs to, wherever the repo was cloned.
+    ws.folder = folder;
     this.cache.set(id, ws);
     return ws;
   }
@@ -95,14 +130,23 @@ export class WorksheetStore {
   }
 
   private async save(ws: Worksheet): Promise<void> {
-    const tmp = `${this.file(ws.id)}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(ws, null, 2));
-    await rename(tmp, this.file(ws.id));
+    const target = file(ws.folder, ws.id);
+    const tmp = `${target}.${process.pid}.tmp`;
+    await writeFile(tmp, `${JSON.stringify(ws, null, 2)}\n`);
+    await rename(tmp, target);
     this.cache.set(ws.id, ws);
     this.events.emit(`change:${ws.id}`, ws);
   }
+}
 
-  private file(id: string): string {
-    return join(this.dir, `${id}.json`);
-  }
+function isId(id: string): boolean {
+  return /^[0-9a-f-]{36}$/.test(id);
+}
+
+function dir(folder: string): string {
+  return join(folder, ...WORKSHEETS_DIR.split("/"));
+}
+
+function file(folder: string, id: string): string {
+  return join(dir(folder), `${id}.json`);
 }

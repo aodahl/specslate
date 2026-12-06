@@ -944,3 +944,13 @@ a.button.small {
   gap: 4px;
   justify-content: flex-end;
 }
+
+.folder-row {
+  flex-wrap: wrap;
+}
+.folder-row select {
+  width: 260px;
+}
+.folder-row input.folder-path {
+  width: 360px;
+}

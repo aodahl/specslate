@@ -35,6 +35,9 @@ export const SKIPPED_DIRS = new Set([
   ".terraform",
 ]);
 
+/** Folders the agent doesn't see by their path from the project folder: autospec's own saved worksheets. */
+export const SKIPPED_PATHS = new Set([".autospec/worksheets"]);
+
 /** Files the agent doesn't read, because they usually hold secrets. */
 const SECRET_FILE = /^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.npmrc|\.pypirc|\.netrc|\.pgpass|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i;
 
@@ -130,7 +133,7 @@ export class FolderReader {
     }
     if (!isInside(this.root, real)) throw new Error(`${asked} leads outside the project folder.`);
     const parts = relative(this.root, real).split(sep);
-    const skipped = parts.find((p) => SKIPPED_DIRS.has(p));
+    const skipped = parts.find((p) => SKIPPED_DIRS.has(p)) ?? [...SKIPPED_PATHS].find((p) => isInside(join(this.root, p), real));
     if (skipped) throw new Error(`${asked} is inside ${skipped}/, which isn't read.`);
     if (isSecretFile(basename(real))) throw new Error(`${asked} may hold secrets, so it isn't read.`);
     return real;
@@ -152,7 +155,7 @@ export class FolderReader {
         const indent = "  ".repeat(level);
         if (e.isSymbolicLink()) lines.push(`${indent}${e.name} (link)`);
         else if (e.isDirectory()) {
-          if (SKIPPED_DIRS.has(e.name)) {
+          if (SKIPPED_DIRS.has(e.name) || SKIPPED_PATHS.has(this.display(join(dir, e.name)))) {
             lines.push(`${indent}${e.name}/ (skipped)`);
             continue;
           }
@@ -211,7 +214,7 @@ export class FolderReader {
         if (stopped) return;
         const abs = join(dir, e.name);
         if (e.isDirectory()) {
-          if (!SKIPPED_DIRS.has(e.name)) await walk(abs);
+          if (!SKIPPED_DIRS.has(e.name) && !SKIPPED_PATHS.has(this.display(abs))) await walk(abs);
           continue;
         }
         // Links are left out, so the search can't leave the folder.

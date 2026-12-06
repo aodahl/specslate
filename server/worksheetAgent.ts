@@ -141,6 +141,8 @@ export class WorksheetAgent {
     private readonly agent: AgentRunner,
     /** Autospec's own rules folder, with the built-in writing rules. */
     private readonly builtInRules: string,
+    /** This machine and install, to tell whether a worksheet's saved session can be resumed here. */
+    private readonly sessionHost: string,
   ) {}
 
   isRunning(worksheetId: string): boolean {
@@ -224,14 +226,20 @@ export class WorksheetAgent {
   }
 
   /** Marks steps a restarted server can't finish as failed, so they can be retried. */
-  async recover(): Promise<void> {
-    for (const summary of await this.store.list()) {
-      const ws = await this.store.get(summary.id);
-      if (ws.rounds.at(-1)?.status !== RoundStatus.Working) continue;
+  /**
+   * Marks steps that no agent here is running as failed, so they can be
+   * retried: a step cut off when the server restarted, or a worksheet saved
+   * mid-step somewhere else. Call it with the worksheets of a newly opened folder.
+   */
+  async recover(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      if (this.running.has(id)) continue;
+      const ws = await this.store.get(id).catch(() => null);
+      if (!ws || ws.rounds.at(-1)?.status !== RoundStatus.Working) continue;
       await this.store.update(ws.id, (w) => {
         const r = w.rounds.at(-1)!;
         r.status = RoundStatus.Failed;
-        r.error = "The server restarted during this step.";
+        r.error = "This step was cut off before it finished.";
       });
     }
   }
@@ -258,18 +266,22 @@ export class WorksheetAgent {
       const rules = await loadRules(ws.folder, this.builtInRules);
       const own = rules.filter((r) => r.source === "project").map((r) => r.name);
       if (own.length) activity(`Using the project's own ${own.join(", ")}`);
+      const resume = ws.sessionId && ws.sessionHost === this.sessionHost ? ws.sessionId : undefined;
+      const fresh = !resume && ws.rounds.some((r) => r.messages.some((m) => m.role === MessageRole.Agent));
+      if (fresh) activity("The earlier conversation was on another machine: starting a new one from the worksheet");
       const result = await this.agent.run({
         label: `worksheet ${worksheetId} round ${roundId}`,
         systemPrompt: systemPrompt(ws.folder, rules),
-        prompt: message,
+        prompt: fresh ? `${recap(ws, roundId)}\n\n${message}` : message,
         ownServer: this.roundTools(worksheetId, roundId, new FolderReader(ws.folder)),
         ownTools: ROUND_TOOLS,
-        resume: ws.sessionId,
+        resume,
         onActivity: activity,
         onText: (t) => activity(t.length > 160 ? `${t.slice(0, 160)}…` : t),
       });
       await this.store.update(worksheetId, (w) => {
         w.sessionId = result.sessionId;
+        w.sessionHost = this.sessionHost;
         const r = w.rounds.find((x) => x.id === roundId)!;
         r.costUsd = (r.costUsd ?? 0) + result.costUsd;
         if (result.result) r.messages.push({ role: MessageRole.Agent, text: result.result, at: new Date().toISOString() });
@@ -500,4 +512,28 @@ export class WorksheetAgent {
       ],
     });
   }
+}
+
+/**
+ * What a new conversation needs to know to carry on a worksheet whose
+ * earlier conversation isn't available: the rounds so far, and this round's
+ * questions and decisions. The documents themselves are in the draft.
+ */
+export function recap(ws: Worksheet, roundId: string): string {
+  const round = ws.rounds.find((r) => r.id === roundId);
+  const earlier = ws.rounds.filter((r) => r.id !== roundId && r.snapshotId);
+  const lines = [
+    "This worksheet was started in an earlier conversation that isn't available here. What it holds so far:",
+    ...earlier.map((r) => {
+      const snap = ws.snapshots.find((s) => s.id === r.snapshotId);
+      return `- Round ${r.number}: "${r.prompt}" → snapshot ${snap?.number}: ${snap?.summary ?? ""}`;
+    }),
+  ];
+  if (round) {
+    lines.push(`- This round (${round.number}): "${round.prompt}"`);
+    for (const q of round.questions) lines.push(`  - Asked (${q.id}): ${q.text}${q.answer ? ` → ${q.answer}` : ""}`);
+    for (const d of round.decisions) lines.push(`  - Decided (${d.source}): ${d.title}. ${d.detail}`);
+  }
+  lines.push("read_draft shows this round's documents. Carry on from there.");
+  return lines.join("\n");
 }

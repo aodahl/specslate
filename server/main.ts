@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { latestSnapshot, type Worksheet } from "../shared/model.ts";
@@ -26,16 +26,29 @@ const config = {
   defaultFolder: process.env.AUTOSPEC_FOLDER ? expandHome(process.env.AUTOSPEC_FOLDER) : "",
 };
 
-const store = new WorksheetStore(process.env.AUTOSPEC_WORKSHEETS_DIR || join(root, "data", "worksheets"));
-await store.init();
+const store = new WorksheetStore();
 const runner = new AgentRunner({
   model: process.env.AUTOSPEC_MODEL,
   effort: (process.env.AUTOSPEC_EFFORT || undefined) as Effort | undefined,
   // Sessions are kept per working directory: keep it fixed, so they resume wherever the server was started from.
   cwd: root,
 });
-const agent = new WorksheetAgent(store, runner, join(root, "rules"));
-await agent.recover();
+const agent = new WorksheetAgent(store, runner, join(root, "rules"), `${hostname()}:${root}`);
+
+/**
+ * The project folder a request names in its "folder" query parameter, with
+ * its worksheets known to the store. Every worksheet request names its folder,
+ * since that is where the worksheet is saved.
+ */
+async function openFolder(req: IncomingMessage): Promise<string> {
+  const asked = new URL(req.url ?? "/", "http://localhost").searchParams.get("folder") ?? "";
+  if (!asked.trim()) throw new HttpError(400, "A folder is required.");
+  const folder = await resolveFolder(asked).catch((err: Error) => {
+    throw new HttpError(404, err.message);
+  });
+  await agent.recover(await store.open(folder));
+  return folder;
+}
 
 class HttpError extends Error {
   constructor(
@@ -71,7 +84,8 @@ function str(v: unknown, what: string, max = 20_000): string {
   return v.trim();
 }
 
-async function worksheetOr404(id: string): Promise<Worksheet> {
+async function worksheetOr404(id: string, folder: string): Promise<Worksheet> {
+  if (store.folderOf(id) !== folder) throw new HttpError(404, "No such worksheet in this folder.");
   try {
     return await store.get(id);
   } catch {
@@ -98,7 +112,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       throw new HttpError(502, `Couldn't list the folders in ${config.root}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list());
+  if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list(await openFolder(req)));
   if (path === "/api/worksheets" && method === "POST") {
     const b = await body<{ title?: string; folder?: string; prompt?: string }>(req);
     const folder = await resolveFolder(str(b.folder ?? config.defaultFolder, "A folder", 4096)).catch((err: Error) => {
@@ -106,6 +120,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     });
     const prompt = str(b.prompt, "A prompt");
     const title = (b.title?.trim() || prompt.split(/\s+/).slice(0, 8).join(" ")).slice(0, 120);
+    await agent.recover(await store.open(folder));
     const ws = await store.create(title, folder, defaultExportDir(title));
     await act(() => agent.startRound(ws.id, prompt));
     return send(res, 201, view(await store.get(ws.id)));
@@ -113,7 +128,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
 
   const wf = path.match(/^\/api\/worksheets\/([0-9a-f-]{36})\/wireframes\/([0-9a-f-]{36})\/([a-z0-9][a-z0-9-]*)$/);
   if (wf && method === "GET") {
-    const ws = await worksheetOr404(wf[1]!);
+    const ws = await worksheetOr404(wf[1]!, await openFolder(req));
     const round = ws.rounds.find((r) => r.id === wf[2]);
     const source = ws.snapshots.find((s) => s.id === round?.snapshotId) ?? round?.draft;
     const wireframe = source?.wireframes.find((w) => w.key === wf[3]);
@@ -134,7 +149,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (!m) throw new HttpError(404, "Not found.");
   const id = m[1]!;
   const sub = m[2] ?? "";
-  const ws = await worksheetOr404(id);
+  const ws = await worksheetOr404(id, await openFolder(req));
 
   if (sub === "" && method === "GET") return send(res, 200, view(ws));
   if (sub === "" && method === "PATCH") {

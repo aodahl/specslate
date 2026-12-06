@@ -21,8 +21,8 @@ import { WireframeViewer, type OpenWireframe } from "./WireframeViewer.tsx";
 import { navigate } from "./App.tsx";
 import { baseName } from "./Home.tsx";
 
-export function WorksheetPage({ id }: { id: string }) {
-  const { view, activity, error } = useWorksheet(id);
+export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
+  const { view, activity, error } = useWorksheet({ id, folder });
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [openWireframe, setOpenWireframe] = useState<OpenWireframe | null>(null);
   const closeWireframe = useCallback(() => setOpenWireframe(null), []);
@@ -40,7 +40,7 @@ export function WorksheetPage({ id }: { id: string }) {
       );
       if (dir === null) return;
       setActionError(null);
-      api.exportSnapshot(ws.id, snapshotId, dir).catch((e: Error) => setActionError(e.message));
+      api.exportSnapshot(ws, snapshotId, dir).catch((e: Error) => setActionError(e.message));
     },
     [view?.worksheet],
   );
@@ -65,7 +65,7 @@ export function WorksheetPage({ id }: { id: string }) {
     <WorksheetContext.Provider value={actions}>
       <div className="sheet-page">
         <header className="sheet-header">
-          <button className="secondary small" onClick={() => navigate(null)}>
+          <button className="secondary small" onClick={() => navigate(null, folder)}>
             ← Worksheets
           </button>
           <h1 title={ws.title}>{ws.title}</h1>
@@ -117,9 +117,9 @@ function Canvas() {
     (_e, _node, dragged) => {
       const positions = Object.fromEntries(dragged.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }]));
       Object.assign(moved.current, positions);
-      void api.savePositions(worksheet.id, positions);
+      void api.savePositions(worksheet, positions);
     },
-    [worksheet.id],
+    [worksheet],
   );
 
   // A click, not a drag: React Flow sends no click when the node was moved.

@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { ChangeKind, DecisionSource, RoundStatus, type Worksheet } from "../../shared/model.ts";
+import { sheetPath, type WorksheetRef } from "./api.ts";
 import { WF_THUMB_H, WF_W, type DiscussionNode, type DocNode, type FrameNode, type PromptNode, type WireframeNode, type WireframesFrameNode } from "./graph.ts";
 
 export interface WorksheetActions {
@@ -236,8 +237,8 @@ export function htmlVersion(html: string): string {
   return (h >>> 0).toString(36);
 }
 
-export function wireframeUrl(worksheetId: string, roundId: string, key: string, html: string): string {
-  return `/api/worksheets/${worksheetId}/wireframes/${roundId}/${key}?v=${htmlVersion(html)}`;
+export function wireframeUrl(ws: WorksheetRef, roundId: string, key: string, html: string): string {
+  return `${sheetPath(ws, `/wireframes/${roundId}/${key}`)}&v=${htmlVersion(html)}`;
 }
 
 /** A live, scaled-down wireframe. The thumbnail can't be clicked into; clicking the card (see the canvas) opens the full, interactive one. */
@@ -248,7 +249,7 @@ export function WireframeCard({ data }: NodeProps<WireframeNode>) {
     <div className="node wireframe-node" title="Open the wireframe to try it">
       <div className="wf-thumb" style={{ width: WF_W, height: WF_THUMB_H }}>
         <iframe
-          src={wireframeUrl(worksheet.id, roundId, wireframe.key, wireframe.html)}
+          src={wireframeUrl(worksheet, roundId, wireframe.key, wireframe.html)}
           title={wireframe.title}
           sandbox="allow-scripts"
           loading="lazy"

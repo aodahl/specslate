@@ -17,7 +17,9 @@ npm run dev   # http://localhost:8795
 
 ## Project folders
 
-Each worksheet belongs to a folder on your machine, usually a repository. On the start page, choose one of the folders in `AUTOSPEC_ROOT` (`~/git` by default), or **Other folder…** to type any absolute path.
+Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/git` by default), or **Other folder…** to type any absolute path. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose.
+
+- **Worksheets are saved in it**, one JSON file each in `.autospec/worksheets/`, meant to be committed with the repo. A file holds the whole worksheet: the chat, questions, decisions, every snapshot with its documents and wireframe HTML, and where you moved nodes. Opening a cloned repo shows the worksheets saved in it. A worksheet's agent conversation can only be continued on the machine where it was started; elsewhere, the next round starts a new conversation from the latest snapshot.
 
 - **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through autospec's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). The agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
 - **It can bring its own writing rules** (see below).
@@ -66,7 +68,6 @@ Exporting again overwrites those files and deletes the ones the snapshot no long
 | `AUTOSPEC_FOLDER` | none | The folder selected by default for new worksheets |
 | `AUTOSPEC_MODEL` | `claude-opus-5-5` | Agent model |
 | `AUTOSPEC_EFFORT` | `medium` | Agent effort |
-| `AUTOSPEC_WORKSHEETS_DIR` | `data/worksheets` | Where worksheets are saved (git-ignored) |
 | `PORT` | `8795` | |
 
 `npm test` runs the tests and `npm run typecheck` checks types. `npm run build` then `npm start` serves the built page instead of Vite's dev server.

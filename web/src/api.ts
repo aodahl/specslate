@@ -31,30 +31,41 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
+/** A worksheet, as the API finds it: by id, in the project folder it is saved in. */
+export interface WorksheetRef {
+  id: string;
+  folder: string;
+}
+
+/** A worksheet's API path. Every worksheet request names its folder. */
+export function sheetPath(ws: WorksheetRef, sub = ""): string {
+  return `/api/worksheets/${ws.id}${sub}?folder=${encodeURIComponent(ws.folder)}`;
+}
+
 export const api = {
   config: () => call<Config>("GET", "/api/config"),
   folders: () => call<{ root: string; folders: FolderChoice[] }>("GET", "/api/folders"),
-  list: () => call<WorksheetSummary[]>("GET", "/api/worksheets"),
+  list: (folder: string) => call<WorksheetSummary[]>("GET", `/api/worksheets?folder=${encodeURIComponent(folder)}`),
   create: (prompt: string, folder: string, title?: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, folder, title }),
-  rename: (id: string, title: string) => call<WorksheetView>("PATCH", `/api/worksheets/${id}`, { title }),
-  prompt: (id: string, prompt: string) => call<WorksheetView>("POST", `/api/worksheets/${id}/rounds`, { prompt }),
-  answer: (id: string, answers: Record<string, string>, note: string) => call<WorksheetView>("POST", `/api/worksheets/${id}/answers`, { answers, note }),
-  retry: (id: string) => call<WorksheetView>("POST", `/api/worksheets/${id}/retry`),
-  exportSnapshot: (id: string, snapshotId: string, dir: string) => call<WorksheetView>("POST", `/api/worksheets/${id}/export`, { snapshotId, dir }),
-  savePositions: (id: string, positions: Record<string, { x: number; y: number }>) => call<void>("PUT", `/api/worksheets/${id}/positions`, { positions }),
+  rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
+  prompt: (ws: WorksheetRef, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt }),
+  answer: (ws: WorksheetRef, answers: Record<string, string>, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/answers"), { answers, note }),
+  retry: (ws: WorksheetRef) => call<WorksheetView>("POST", sheetPath(ws, "/retry")),
+  exportSnapshot: (ws: WorksheetRef, snapshotId: string, dir: string) => call<WorksheetView>("POST", sheetPath(ws, "/export"), { snapshotId, dir }),
+  savePositions: (ws: WorksheetRef, positions: Record<string, { x: number; y: number }>) => call<void>("PUT", sheetPath(ws, "/positions"), { positions }),
 };
 
 const MAX_ACTIVITY = 40;
 
 /** Follows a worksheet over server-sent events: its latest version and the agent's recent activity. */
-export function useWorksheet(id: string): { view: WorksheetView | null; activity: ActivityEvent[]; error: string | null } {
+export function useWorksheet({ id, folder }: WorksheetRef): { view: WorksheetView | null; activity: ActivityEvent[]; error: string | null } {
   const [view, setView] = useState<WorksheetView | null>(null);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setView(null);
     setActivity([]);
-    const source = new EventSource(`/api/worksheets/${id}/events`);
+    const source = new EventSource(sheetPath({ id, folder }, "/events"));
     source.addEventListener("worksheet", (e) => {
       setView(JSON.parse((e as MessageEvent).data) as WorksheetView);
       setError(null);
@@ -65,6 +76,6 @@ export function useWorksheet(id: string): { view: WorksheetView | null; activity
     });
     source.onerror = () => setError("Lost the connection to the server. Retrying…");
     return () => source.close();
-  }, [id]);
+  }, [id, folder]);
   return { view, activity, error };
 }
