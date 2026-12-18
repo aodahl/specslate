@@ -25,7 +25,9 @@ test("a feature sees the folder's other features, checks links to them, and expo
     const recipes = await store.create("Recipes", folder, "specs/recipes");
     const lists = await store.create("Shopping list", folder, "specs/shopping-list");
     await store.update(recipes.id, (w) => {
-      w.snapshots.push(takeSnapshot(undefined, { requirements: [req("req-recipes", "Recipe cards")], architecture: [], wireframes: [] }, "r1", 1, "Recipe cards."));
+      const snap = takeSnapshot(undefined, { requirements: [req("req-recipes", "Recipe cards")], architecture: [], wireframes: [] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "Recipe cards." });
+      w.snapshots.push(snap);
+      w.branches[0]!.headSnapshotId = snap.id;
     });
 
     const seen = await otherFeatures(store, await store.get(lists.id));
@@ -40,7 +42,7 @@ test("a feature sees the folder's other features, checks links to them, and expo
     assert.match(checkRelated([{ feature: lists.id, key: "x" }], seen, lists.id)!, /in this feature/);
     assert.equal(relatedName({ feature: recipes.id, key: "req-recipes" }, seen), "Recipes › Recipe cards");
 
-    const snap = takeSnapshot(undefined, { requirements: [req("req-list", "Shopping list", [{ feature: recipes.id, key: "req-recipes" }])], architecture: [], wireframes: [] }, "r1", 1, "List.");
+    const snap = takeSnapshot(undefined, { requirements: [req("req-list", "Shopping list", [{ feature: recipes.id, key: "req-recipes" }])], architecture: [], wireframes: [] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "List." });
     const files = exportFiles(await store.get(lists.id), snap, seen);
     assert.match(files.get("requirements/req-list.md")!, /\*\*Related:\*\* \[Recipes › Recipe cards\]\(\.\.\/\.\.\/recipes\/requirements\/req-recipes\.md\)/);
   } finally {

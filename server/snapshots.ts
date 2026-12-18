@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { ChangeKind, type ArchitectureDoc, type RequirementsDoc, type Snapshot, type Wireframe } from "../shared/model.ts";
+import type { Snapshot } from "../shared/model.ts";
+import { compare, type Contents } from "../shared/diff.ts";
 
-export interface Draft {
-  requirements: RequirementsDoc[];
-  architecture: ArchitectureDoc[];
-  wireframes: Wireframe[];
-}
+export { compare };
+
+/** A round's documents and wireframes while the agent writes them. */
+export type Draft = Contents;
 
 /** The largest wireframe the worksheet keeps, in characters of HTML. */
 export const MAX_WIREFRAME_CHARS = 250_000;
@@ -17,31 +17,6 @@ export function draftFrom(base: Snapshot | undefined): Draft {
     : { requirements: [], architecture: [], wireframes: [] };
 }
 
-type Item = RequirementsDoc | ArchitectureDoc | Wireframe;
-
-function items(d: Draft): Item[] {
-  return [...d.requirements, ...d.architecture, ...d.wireframes];
-}
-
-function content(item: Item): string {
-  return JSON.stringify(item);
-}
-
-/** How each item of the draft compares with the base snapshot, and which base items it dropped. */
-export function compare(base: Snapshot | undefined, draft: Draft): { changes: Record<string, ChangeKind>; removed: string[] } {
-  const before = new Map<string, string>();
-  if (base) for (const d of items(base)) before.set(d.key, content(d));
-  const changes: Record<string, ChangeKind> = {};
-  const now = new Set<string>();
-  for (const d of items(draft)) {
-    now.add(d.key);
-    const was = before.get(d.key);
-    changes[d.key] = was === undefined ? ChangeKind.Added : was === content(d) ? ChangeKind.Unchanged : ChangeKind.Changed;
-  }
-  const removed = [...before.keys()].filter((k) => !now.has(k));
-  return { changes, removed };
-}
-
 /** Why a wireframe's HTML can't be kept, or null when it can. */
 export function checkWireframeHtml(html: string): string | null {
   if (html.length > MAX_WIREFRAME_CHARS) return `The HTML is ${html.length} characters; keep it under ${MAX_WIREFRAME_CHARS}.`;
@@ -50,6 +25,10 @@ export function checkWireframeHtml(html: string): string | null {
   const external = html.match(/\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\/[^"'\s>]+/i) ?? html.match(/@import\s+(?:url\()?["']?(?:https?:)?\/\//i);
   if (external) return `The wireframe must be self-contained, with no external resources (found ${external[0].slice(0, 80)}). Inline the CSS and JavaScript, and use system fonts.`;
   return null;
+}
+
+function items(d: Draft) {
+  return [...d.requirements, ...d.architecture, ...d.wireframes];
 }
 
 /** Why the draft can't become a snapshot yet, or null when it can. */
@@ -85,14 +64,27 @@ export function checkDraft(draft: Draft): string | null {
   return problems.length ? problems.join("\n") : null;
 }
 
-export function takeSnapshot(base: Snapshot | undefined, draft: Draft, roundId: string, number: number, summary: string): Snapshot {
+export interface SnapshotInfo {
+  roundId: string;
+  branchId: string;
+  /** The snapshot the round started from, then for a merge the head merged in. */
+  parents: string[];
+  number: number;
+  summary: string;
+  theme?: string;
+  small?: boolean;
+  smallLabel?: string;
+}
+
+export function takeSnapshot(base: Snapshot | undefined, draft: Draft, info: SnapshotInfo): Snapshot {
   const { changes, removed } = compare(base, draft);
+  const { small, smallLabel, theme, ...rest } = info;
   return {
     id: randomUUID(),
-    number,
-    roundId,
+    ...rest,
     createdAt: new Date().toISOString(),
-    summary,
+    ...(small ? { small, smallLabel } : {}),
+    ...(theme ? { theme } : {}),
     requirements: structuredClone(draft.requirements),
     architecture: structuredClone(draft.architecture),
     wireframes: structuredClone(draft.wireframes),

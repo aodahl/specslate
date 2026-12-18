@@ -154,17 +154,40 @@ export function baseName(path: string): string {
 }
 
 const OTHER = "\u0000other";
+const NEW = "\u0000new";
 
 /**
  * The worksheet's folder: one of the folders in the server's root folder, or
- * any other folder by its absolute path. The agent reads this folder, its
+ * any other folder by its absolute path, or a new empty folder made in the root. The agent reads this folder, its
  * .autospec/rules override the built-in writing rules, and snapshots export into it.
  */
 function FolderPicker({ value, onChange }: { value: string; onChange: (path: string) => void }) {
   const [root, setRoot] = useState("");
   const [folders, setFolders] = useState<FolderChoice[] | null>(null);
   const [other, setOther] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [makeError, setMakeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function make() {
+    if (!newName.trim() || busy) return;
+    setBusy(true);
+    setMakeError(null);
+    try {
+      const made = await api.createFolder(newName);
+      setFolders((fs) => [...(fs ?? []).filter((f) => f.path !== made.path), made].sort((a, b) => a.name.localeCompare(b.name)));
+      setMaking(false);
+      setOther(false);
+      setNewName("");
+      onChange(made.path);
+    } catch (e) {
+      setMakeError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     api.folders().then(
@@ -189,10 +212,14 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (path: str
     <>
       <select
         id="folder"
-        value={other ? OTHER : listed ? value : ""}
+        value={making ? NEW : other ? OTHER : listed ? value : ""}
         disabled={folders === null}
         onChange={(e) => {
-          if (e.target.value === OTHER) setOther(true); else {
+          setMaking(e.target.value === NEW);
+          setMakeError(null);
+          if (e.target.value === NEW) setOther(false);
+          else if (e.target.value === OTHER) setOther(true);
+          else {
             setOther(false);
             onChange(e.target.value);
           }
@@ -212,10 +239,38 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (path: str
               </option>
             ))}
             <option value={OTHER}>Other folder…</option>
+            {!error && <option value={NEW}>New folder…</option>}
           </>
         )}
       </select>
-      {other && (
+      {making && (
+        <form
+          className="new-folder"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void make();
+          }}
+        >
+          <input
+            className="folder-path"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setMaking(false)}
+            placeholder={`New folder in ${root}`}
+            aria-label="New folder name"
+            maxLength={80}
+            autoFocus
+          />
+          <button type="submit" disabled={!newName.trim() || busy}>
+            {busy ? "Creating…" : "Create"}
+          </button>
+          <button type="button" className="secondary" onClick={() => setMaking(false)}>
+            Cancel
+          </button>
+          {makeError && <p className="error">{makeError}</p>}
+        </form>
+      )}
+      {!making && other && (
         <input
           key={value}
           className="folder-path"

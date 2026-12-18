@@ -1,14 +1,15 @@
-import { latestSnapshot, type FeatureSummary, type RelatedDoc, type Worksheet } from "../shared/model.ts";
+import { headSnapshot, type FeatureSummary, type RelatedDoc, type Worksheet } from "../shared/model.ts";
 import type { WorksheetStore } from "./store.ts";
 
 /**
  * Each worksheet in a project folder is one feature of that project. A
  * feature sees the others through their latest snapshots: to reuse their
- * terms, avoid overlapping them, and link to their documents.
+ * terms, avoid overlapping them, and link to their documents. A feature's
+ * latest snapshot is the head of its main branch.
  */
 
 export function featureSummary(ws: Worksheet): FeatureSummary {
-  const snap = latestSnapshot(ws);
+  const snap = headSnapshot(ws);
   return {
     id: ws.id,
     title: ws.title,

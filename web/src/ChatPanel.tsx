@@ -1,41 +1,251 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MessageRole, RoundStatus, type ActivityEvent, type Question, type Round, type Worksheet } from "../../shared/model.ts";
+import {
+  MAIN_BRANCH,
+  MessageRole,
+  RoundStatus,
+  branchOf,
+  branchRound,
+  headSnapshot,
+  isOpen,
+  type ActivityEvent,
+  type Question,
+  type Round,
+  type Worksheet,
+} from "../../shared/model.ts";
 import { api } from "./api.ts";
 
 /**
- * The conversation with the agent, round by round. When the agent waits on
- * the user, its open questions show as a form; otherwise the box at the
- * bottom starts a new round from the latest snapshot.
+ * The conversation with the agent on one branch, round by round. When the
+ * agent waits on the user, its open questions show as a form; otherwise the
+ * box at the bottom starts a new round from the branch's head. The top
+ * switches branch, starts one, or merges another branch into this one.
  */
-export function ChatPanel({ worksheet, running, activity }: { worksheet: Worksheet; running: boolean; activity: ActivityEvent[] }) {
-  const current = worksheet.rounds.at(-1);
+export function ChatPanel({
+  worksheet,
+  branchId,
+  onBranch,
+  running,
+  activity,
+}: {
+  worksheet: Worksheet;
+  branchId: string;
+  onBranch: (branchId: string) => void;
+  running: boolean;
+  activity: ActivityEvent[];
+}) {
+  const rounds = worksheet.rounds.filter((r) => r.branchId === branchId);
+  const current = branchRound(worksheet, branchId);
   const awaiting = !running && current?.status === RoundStatus.AwaitingAnswers;
   const failed = !running && current?.status === RoundStatus.Failed;
+  const working = running && current?.status === RoundStatus.Working;
+  const branch = branchOf(worksheet, branchId);
+  const forkedFrom = worksheet.snapshots.find(
+    (s) => s.id === branch?.forkedFrom,
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const lastActivity = activity.at(-1)?.at;
 
   useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
+    scroller.current?.scrollTo({
+      top: scroller.current.scrollHeight,
+      behavior: "smooth",
+    });
   }, [worksheet.updatedAt, lastActivity, running]);
 
   return (
     <aside className="chat">
+      <BranchBar
+        worksheet={worksheet}
+        branchId={branchId}
+        onBranch={onBranch}
+        running={running}
+      />
       <div className="chat-scroll" ref={scroller}>
-        {worksheet.rounds.map((round) => (
+        {forkedFrom && (
+          <div className="branch-note muted">
+            ⑂ Branched from snapshot {forkedFrom.number}
+            {branchOf(worksheet, forkedFrom.branchId)
+              ? ` of ${branchOf(worksheet, forkedFrom.branchId)!.name}`
+              : ""}
+            : {forkedFrom.summary}
+          </div>
+        )}
+        {rounds.map((round) => (
           <RoundTranscript key={round.id} round={round} />
         ))}
-        {running && <Activity activity={activity} />}
+        {running &&
+          (working ? (
+            <Activity activity={activity} />
+          ) : (
+            <div className="activity muted">
+              The agent is working on another branch.
+            </div>
+          ))}
         {failed && current && (
           <div className="chat-failed">
             <p>The agent stopped: {current.error}</p>
-            <button className="small" onClick={() => void api.retry(worksheet)}>
+            <button
+              className="small"
+              onClick={() => void api.retry(worksheet, branchId)}
+            >
               Retry
             </button>
           </div>
         )}
       </div>
-      {awaiting && current ? <AnswerForm key={current.questions.length} worksheet={worksheet} round={current} /> : <PromptForm worksheet={worksheet} disabled={running} />}
+      {awaiting && current ? (
+        <AnswerForm
+          key={`${current.id}:${current.questions.length}`}
+          worksheet={worksheet}
+          branchId={branchId}
+          round={current}
+        />
+      ) : (
+        <PromptForm
+          key={branchId}
+          worksheet={worksheet}
+          branchId={branchId}
+          disabled={running || isOpen(current)}
+        />
+      )}
     </aside>
+  );
+}
+
+/** Which branch the chat is on, and what can be done with branches from here. */
+function BranchBar({
+  worksheet,
+  branchId,
+  onBranch,
+  running,
+}: {
+  worksheet: Worksheet;
+  branchId: string;
+  onBranch: (id: string) => void;
+  running: boolean;
+}) {
+  const [merging, setMerging] = useState(false);
+  const others = worksheet.branches.filter(
+    (b) => b.id !== branchId && b.headSnapshotId,
+  );
+  const [source, setSource] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const head = headSnapshot(worksheet, branchId);
+  const from = others.find((b) => b.id === source) ?? others[0];
+  const into = branchOf(worksheet, branchId);
+
+  async function newBranch() {
+    if (!head) return;
+    const name = window.prompt(
+      `New branch from snapshot ${head.number}, the head of ${into?.name}.\n\nName it after what it will try, e.g. "guest checkout".`,
+    );
+    if (!name?.trim()) return;
+    setError(null);
+    try {
+      const r = await api.createBranch(worksheet, name.trim(), head.id);
+      onBranch(r.branchId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function merge(e: FormEvent) {
+    e.preventDefault();
+    if (!from) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.merge(worksheet, branchId, from.id, note);
+      setMerging(false);
+      setNote("");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const waiting = (id: string) =>
+    branchRound(worksheet, id)?.status === RoundStatus.AwaitingAnswers;
+  return (
+    <div className="branch-bar">
+      <div className="row">
+        <label className="sr-only" htmlFor="chat-branch">
+          Branch
+        </label>
+        <select
+          id="chat-branch"
+          className="grow"
+          value={branchId}
+          onChange={(e) => onBranch(e.target.value)}
+          title="The branch the chat is on"
+        >
+          {worksheet.branches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.id === MAIN_BRANCH ? "● " : "⑂ "}
+              {b.name}
+              {b.mergedInto ? " (merged)" : ""}
+              {waiting(b.id) ? " · needs your answers" : ""}
+            </option>
+          ))}
+        </select>
+        <button
+          className="secondary small"
+          disabled={!head}
+          onClick={() => void newBranch()}
+          title="Start a new branch from this branch's head"
+        >
+          ⑂ Branch
+        </button>
+        {worksheet.branches.length > 1 && (
+          <button
+            className={`small ${merging ? "" : "secondary"}`}
+            disabled={!head || others.length === 0}
+            onClick={() => setMerging((m) => !m)}
+            aria-expanded={merging}
+          >
+            Merge…
+          </button>
+        )}
+      </div>
+      {merging && from && (
+        <form className="merge-form" onSubmit={merge}>
+          <div className="row">
+            <span>Merge</span>
+            <select
+              value={from.id}
+              onChange={(e) => setSource(e.target.value)}
+              aria-label="Branch to merge"
+            >
+              {others.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+            <span>
+              into <b>{into?.name}</b>
+            </span>
+          </div>
+          <input
+            placeholder="Anything the agent should know (optional)"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="row">
+            <span className="muted small-text grow">
+              The agent combines both branches and asks about any conflicts.
+            </span>
+            <button type="submit" className="small" disabled={busy || running}>
+              {busy ? "Merging…" : "Merge"}
+            </button>
+          </div>
+        </form>
+      )}
+      {error && <p className="error small-text">{error}</p>}
+    </div>
   );
 }
 
@@ -44,11 +254,18 @@ function RoundTranscript({ round }: { round: Round }) {
     <section className="round">
       <div className="round-label">Round {round.number}</div>
       {round.messages.map((m, i) => (
-        <div key={i} className={`msg ${m.role === MessageRole.User ? "msg-user" : "msg-agent"}`}>
+        <div
+          key={i}
+          className={`msg ${m.role === MessageRole.User ? "msg-user" : "msg-agent"}`}
+        >
           {m.text}
         </div>
       ))}
-      {round.costUsd !== undefined && <div className="round-cost muted">Agent cost so far ${round.costUsd.toFixed(2)}</div>}
+      {round.costUsd !== undefined && (
+        <div className="round-cost muted">
+          Agent cost so far ${round.costUsd.toFixed(2)}
+        </div>
+      )}
     </section>
   );
 }
@@ -69,9 +286,19 @@ function Activity({ activity }: { activity: ActivityEvent[] }) {
   );
 }
 
-function AnswerForm({ worksheet, round }: { worksheet: Worksheet; round: Round }) {
+function AnswerForm({
+  worksheet,
+  branchId,
+  round,
+}: {
+  worksheet: Worksheet;
+  branchId: string;
+  round: Round;
+}) {
   const open = round.questions.filter((q) => !q.answer);
-  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(open.map((q) => [q.id, ""])));
+  const [answers, setAnswers] = useState<Record<string, string>>(() =>
+    Object.fromEntries(open.map((q) => [q.id, ""])),
+  );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +308,7 @@ function AnswerForm({ worksheet, round }: { worksheet: Worksheet; round: Round }
     setBusy(true);
     setError(null);
     try {
-      await api.answer(worksheet, answers, note);
+      await api.answer(worksheet, branchId, answers, note);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -91,17 +318,43 @@ function AnswerForm({ worksheet, round }: { worksheet: Worksheet; round: Round }
   const unanswered = open.filter((q) => !answers[q.id]?.trim()).length;
   return (
     <form className="chat-form answers" onSubmit={submit}>
-      {open.length > 0 && <div className="form-head">The agent needs a few answers</div>}
-      <div className="questions">
-        {open.map((q) => (
-          <QuestionField key={q.id} question={q} value={answers[q.id] ?? ""} onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v }))} />
-        ))}
+      {open.length > 0 && (
+        <div className="form-head">The agent needs a few answers</div>
+      )}
+      {/* Only the questions scroll, so Send stays in view however many there are. */}
+      <div className="answers-scroll">
+        <div className="questions">
+          {open.map((q) => (
+            <QuestionField
+              key={q.id}
+              question={q}
+              value={answers[q.id] ?? ""}
+              onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v }))}
+            />
+          ))}
+        </div>
+        <textarea
+          rows={2}
+          placeholder={
+            open.length
+              ? "Anything else to add? (optional)"
+              : "Reply to the agent"
+          }
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
       </div>
-      <textarea rows={2} placeholder={open.length ? "Anything else to add? (optional)" : "Reply to the agent"} value={note} onChange={(e) => setNote(e.target.value)} />
-      <div className="row">
-        {unanswered > 0 && <span className="muted small-text">{unanswered} left blank: the agent will use its recommendation.</span>}
+      <div className="row answers-actions">
+        {unanswered > 0 && (
+          <span className="muted small-text">
+            {unanswered} left blank: the agent will use its recommendation.
+          </span>
+        )}
         <span className="grow" />
-        <button type="submit" disabled={busy || (open.length === 0 && !note.trim())}>
+        <button
+          type="submit"
+          disabled={busy || (open.length === 0 && !note.trim())}
+        >
           {busy ? "Sending…" : "Send answers"}
         </button>
       </div>
@@ -110,7 +363,15 @@ function AnswerForm({ worksheet, round }: { worksheet: Worksheet; round: Round }
   );
 }
 
-function QuestionField({ question, value, onChange }: { question: Question; value: string; onChange: (v: string) => void }) {
+function QuestionField({
+  question,
+  value,
+  onChange,
+}: {
+  question: Question;
+  value: string;
+  onChange: (v: string) => void;
+}) {
   const isOption = question.options.some((o) => o.label === value);
   return (
     <fieldset className="question">
@@ -129,27 +390,42 @@ function QuestionField({ question, value, onChange }: { question: Question; valu
               {o.label}
               {i === 0 && <span className="recommended">Recommended</span>}
             </span>
-            {o.description && <span className="option-desc">{o.description}</span>}
+            {o.description && (
+              <span className="option-desc">{o.description}</span>
+            )}
           </button>
         ))}
       </div>
-      <input placeholder="Or answer in your own words" value={isOption ? "" : value} onChange={(e) => onChange(e.target.value)} />
+      <input
+        placeholder="Or answer in your own words"
+        value={isOption ? "" : value}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </fieldset>
   );
 }
 
-function PromptForm({ worksheet, disabled }: { worksheet: Worksheet; disabled: boolean }) {
+function PromptForm({
+  worksheet,
+  branchId,
+  disabled,
+}: {
+  worksheet: Worksheet;
+  branchId: string;
+  disabled: boolean;
+}) {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hasSnapshot = worksheet.snapshots.length > 0;
+  const head = headSnapshot(worksheet, branchId);
+  const hasSnapshot = !!head;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api.prompt(worksheet, prompt);
+      await api.prompt(worksheet, branchId, prompt);
       setPrompt("");
     } catch (err) {
       setError((err as Error).message);
@@ -168,16 +444,22 @@ function PromptForm({ worksheet, disabled }: { worksheet: Worksheet; disabled: b
           disabled
             ? "The agent is working…"
             : hasSnapshot
-              ? `Change or add to snapshot ${worksheet.snapshots.length}: a new feature, a different decision…`
+              ? `Change or add to snapshot ${head.number}: a new feature, a different decision…`
               : "Describe what you want to build"
         }
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim() && !disabled) void submit(e);
+          if (
+            e.key === "Enter" &&
+            (e.metaKey || e.ctrlKey) &&
+            prompt.trim() &&
+            !disabled
+          )
+            void submit(e);
         }}
       />
       <div className="row">
-        <span className="muted small-text">⌘↵ to send</span>
+        <span className="muted small-text hover-only">⌘↵ to send</span>
         <span className="grow" />
         <button type="submit" disabled={disabled || busy || !prompt.trim()}>
           {hasSnapshot ? "Start next round" : "Send"}

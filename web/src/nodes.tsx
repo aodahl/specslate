@@ -1,8 +1,21 @@
-import { createContext, useContext } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { ChangeKind, DecisionSource, RoundStatus, type Worksheet } from "../../shared/model.ts";
+import { createContext, useContext, useState } from "react";
+import { BaseEdge, EdgeLabelRenderer, Handle, Position, type Edge, type EdgeProps, type NodeProps } from "@xyflow/react";
+import { ChangeKind, DecisionSource, MAIN_BRANCH, RoundStatus, type Worksheet } from "../../shared/model.ts";
 import { sheetPath, type WorksheetRef } from "./api.ts";
-import { WF_THUMB_H, WF_W, type DiscussionNode, type DocNode, type FrameNode, type PromptNode, type WireframeNode, type WireframesFrameNode } from "./graph.ts";
+import {
+  WF_THUMB_H,
+  WF_W,
+  type BranchNode,
+  type DiscussionNode,
+  type DocNode,
+  type FrameNode,
+  type GroupHeadNode,
+  type GroupNode,
+  type LoopData,
+  type PromptNode,
+  type WireframeNode,
+  type WireframesFrameNode,
+} from "./graph.ts";
 
 export interface WorksheetActions {
   worksheet: Worksheet;
@@ -10,6 +23,12 @@ export interface WorksheetActions {
   openDoc: (roundId: string, key: string) => void;
   exportSnapshot: (snapshotId: string) => void;
   openWireframe: (roundId: string, key: string) => void;
+  /** Unravels a group or loop, or rolls it back up. */
+  toggle: (id: string) => void;
+  /** Starts a new branch at a snapshot. */
+  branchFrom: (snapshotId: string) => void;
+  /** Puts the chat on a branch. */
+  selectBranch: (branchId: string) => void;
 }
 
 export const WorksheetContext = createContext<WorksheetActions | null>(null);
@@ -33,11 +52,13 @@ function Flow({ inbound = true, outbound = true }: { inbound?: boolean; outbound
 
 export function PromptCard({ data }: NodeProps<PromptNode>) {
   const { round } = data;
+  // Hover expands it with a mouse; a tap toggles it on a touch screen.
+  const [expanded, setExpanded] = useState(false);
   return (
-    <div className="node prompt-node">
+    <div className={`node prompt-node${expanded ? " expanded" : ""}`} onClick={() => setExpanded((v) => !v)}>
       <Flow />
       <div className="node-kicker">
-        Round {round.number} · {round.number === 1 ? "Prompt" : "Follow-up"}
+        Round {round.number} · {round.mergeSnapshotId ? "Merge" : round.baseSnapshotId ? "Follow-up" : "Prompt"}
       </div>
       <p className="prompt-text">{round.prompt}</p>
       <div className="node-foot muted">{new Date(round.createdAt).toLocaleString()}</div>
@@ -46,9 +67,9 @@ export function PromptCard({ data }: NodeProps<PromptNode>) {
 }
 
 export function DiscussionCard({ data }: NodeProps<DiscussionNode>) {
-  const { running, worksheet } = useActions();
+  const { running } = useActions();
   const { round } = data;
-  const isCurrent = worksheet.rounds.at(-1)?.id === round.id;
+  const [expanded, setExpanded] = useState(false);
   // Answered questions are already shown as the user's decisions; list the others.
   const decidedQuestions = new Set(round.decisions.map((d) => d.questionId).filter(Boolean));
   const items = [
@@ -63,11 +84,11 @@ export function DiscussionCard({ data }: NodeProps<DiscussionNode>) {
       ? { text: `Stopped: ${round.error ?? "unknown error"}`, className: "status-failed" }
       : round.status === RoundStatus.AwaitingAnswers
         ? { text: "Waiting for your answers", className: "status-waiting" }
-        : isCurrent && running
+        : round.status === RoundStatus.Working && running
           ? { text: "Agent working…", className: "status-working" }
           : null;
   return (
-    <div className="node discussion-node">
+    <div className={`node discussion-node${expanded ? " expanded" : ""}`} onClick={() => setExpanded((v) => !v)}>
       <Flow />
       <div className="node-kicker">Agent discussion</div>
       <div className="disc-counts muted">
@@ -86,7 +107,12 @@ export function DiscussionCard({ data }: NodeProps<DiscussionNode>) {
           </li>
         ))}
       </ul>
-      {hidden > 0 && <div className="more muted">+{hidden} more · hover to see all</div>}
+      {hidden > 0 && (
+        <div className="more muted">
+          +{hidden} more · <span className="hover-only">hover</span>
+          <span className="touch-only">tap</span> to see all
+        </div>
+      )}
     </div>
   );
 }
@@ -99,8 +125,8 @@ const CHIP: Record<string, string> = {
 };
 
 export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
-  const { exportSnapshot, worksheet } = useActions();
-  const { round, snapshot, isLatest, docCount } = data;
+  const { exportSnapshot, branchFrom, worksheet } = useActions();
+  const { snapshot, isHead, docCount, branch, added, changed, removed } = data;
   if (!snapshot) {
     return (
       <div className="frame frame-draft">
@@ -115,18 +141,18 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
   }
   const reqs = snapshot.requirements.reduce((n, d) => n + d.requirements.length, 0);
   const adrs = snapshot.architecture.reduce((n, a) => n + a.adrs.length, 0);
-  const counts = Object.values(snapshot.changes);
-  const added = counts.filter((c) => c === ChangeKind.Added).length;
-  const changed = counts.filter((c) => c === ChangeKind.Changed).length;
+  const hasBefore = snapshot.parents.length > 0;
   return (
-    <div className={`frame${isLatest ? " frame-latest" : ""}`}>
+    <div className={`frame${isHead ? " frame-latest" : ""}`}>
       <Flow />
       <Handle type="source" position={Position.Bottom} id="below" />
+      <Handle type="source" position={Position.Top} id="loop-out" style={{ left: "42%" }} />
+      <Handle type="target" position={Position.Top} id="loop-in" style={{ left: "26%" }} />
       <div className="frame-header">
         <div className="frame-title-row">
           <div className="node-kicker">
             Snapshot {snapshot.number}
-            {isLatest && <span className="chip chip-latest">Latest</span>}
+            {isHead && <span className="chip chip-latest">{branch.id === MAIN_BRANCH ? "Head" : `Head of ${branch.name}`}</span>}
           </div>
           <span className="grow" />
           {snapshot.export && (
@@ -137,7 +163,10 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
               Exported to {snapshot.export.dir}
             </span>
           )}
-          {isLatest && (
+          <button className="secondary small nodrag" title="Start a new branch from this snapshot" onClick={() => branchFrom(snapshot.id)}>
+            ⑂ Branch
+          </button>
+          {isHead && (
             <button
               className="small nodrag"
               title={`Write these documents and wireframes as files into ${worksheet.folder}`}
@@ -152,11 +181,119 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
         </div>
         <div className="muted frame-stats">
           {snapshot.requirements.length} requirements docs · {reqs} user stories · {snapshot.architecture.length} architecture docs · {adrs} ADRs
-          {snapshot.number > 1 && ` · ${added} new, ${changed} changed${snapshot.removed.length ? `, ${snapshot.removed.length} removed` : ""}`}
+          {hasBefore && ` · ${added} new, ${changed} changed${removed ? `, ${removed} removed` : ""}`}
         </div>
       </div>
-      <span className="sr-only">Round {round.number}</span>
+      <span className="sr-only">Round {data.round.number}</span>
     </div>
+  );
+}
+
+/** Earlier iterations of a branch with one theme, rolled up into one node. */
+export function GroupCard({ data }: NodeProps<GroupNode>) {
+  const { toggle, branchFrom } = useActions();
+  const { theme, snapshots, smallChanges, last } = data;
+  const first = snapshots[0]!;
+  const shown = snapshots.slice(-3);
+  return (
+    <div className="node group-node">
+      <Flow />
+      <div className="node-kicker">
+        {snapshots.length} iteration{snapshots.length === 1 ? "" : "s"} · snapshot{last.number === first.number ? ` ${first.number}` : `s ${first.number}–${last.number}`}
+      </div>
+      <div className="group-theme">{theme}</div>
+      {smallChanges > 0 && (
+        <div className="muted small-text">
+          ↻ {smallChanges} small change{smallChanges === 1 ? "" : "s"} folded in
+        </div>
+      )}
+      <ol className="group-steps">
+        {snapshots.length > shown.length && <li className="muted">+{snapshots.length - shown.length} earlier</li>}
+        {shown.map((s) => (
+          <li key={s.id} title={s.summary}>
+            <b>{s.number}</b> {s.summary}
+          </li>
+        ))}
+      </ol>
+      <div className="row group-actions">
+        <button className="small nodrag" onClick={() => toggle(data.id)} title="Show each iteration of this group">
+          Unravel
+        </button>
+        <button className="secondary small nodrag" onClick={() => branchFrom(last.id)} title={`Start a new branch from snapshot ${last.number}`}>
+          ⑂ Branch
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The start of an unravelled group: its theme, and a button to roll it back up. */
+export function GroupHeadCard({ data }: NodeProps<GroupHeadNode>) {
+  const { toggle } = useActions();
+  const first = data.snapshots[0]!;
+  return (
+    <div className="node group-node group-head">
+      <Flow />
+      <div className="node-kicker">
+        Snapshot{data.last.number === first.number ? ` ${first.number}` : `s ${first.number}–${data.last.number}`}
+      </div>
+      <div className="group-theme">{data.theme}</div>
+      <button className="secondary small nodrag" onClick={() => toggle(data.id)}>
+        Roll up
+      </button>
+    </div>
+  );
+}
+
+/** The start of a branch's lane. Clicking it puts the chat on the branch. */
+export function BranchCard({ data }: NodeProps<BranchNode>) {
+  const { selectBranch } = useActions();
+  const { branch, forkedFrom, forkedFromBranch, mergedInto, head, selected } = data;
+  return (
+    <div
+      className={`node branch-node${selected ? " selected" : ""}${mergedInto ? " merged" : ""}`}
+      onClick={() => selectBranch(branch.id)}
+      title={selected ? "The chat is on this branch" : "Put the chat on this branch"}
+    >
+      <Flow inbound={!!forkedFrom} />
+      <div className="branch-name">
+        {branch.id === MAIN_BRANCH ? "●" : "⑂"} {branch.name}
+      </div>
+      <div className="muted small-text">
+        {forkedFrom ? `From snapshot ${forkedFrom.number}${forkedFromBranch ? ` of ${forkedFromBranch.name}` : ""}` : "Main branch"}
+        {head && head.id !== forkedFrom?.id ? ` · head: snapshot ${head.number}` : ""}
+      </div>
+      {mergedInto && <div className="chip chip-merged">Merged into {mergedInto.name}</div>}
+      {selected && <div className="chip chip-latest">In the chat</div>}
+    </div>
+  );
+}
+
+/** A loop from a snapshot back to itself: the small changes folded into it. Its label unravels them. */
+export function LoopEdge({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<Edge<LoopData>>) {
+  const { toggle } = useActions();
+  if (!data) return null;
+  const lift = 70;
+  const path = `M ${sourceX} ${sourceY} C ${sourceX + 30} ${sourceY - lift}, ${targetX - 30} ${targetY - lift}, ${targetX} ${targetY}`;
+  // An arrowhead pointing down into the frame.
+  const head = `M ${targetX - 5} ${targetY - 9} L ${targetX} ${targetY} L ${targetX + 5} ${targetY - 9}`;
+  const labelX = (sourceX + targetX) / 2;
+  const labelY = Math.min(sourceY, targetY) - lift + 12;
+  return (
+    <>
+      <BaseEdge path={path} className="loop-edge" />
+      <path d={head} className="loop-edge loop-head" />
+      <EdgeLabelRenderer>
+        <button
+          className="loop-label nodrag nopan"
+          style={{ transform: `translate(-50%, -100%) translate(${labelX}px, ${labelY}px)` }}
+          onClick={() => toggle(data.id)}
+          title={data.unravelled ? "Fold these small changes back into the snapshot" : "Show each small change on its own"}
+        >
+          ↻ {data.label} {data.unravelled ? "· fold" : "· unravel"}
+        </button>
+      </EdgeLabelRenderer>
+    </>
   );
 }
 
@@ -274,7 +411,12 @@ export function WireframeCard({ data }: NodeProps<WireframeNode>) {
   );
 }
 
+export const edgeTypes = { loop: LoopEdge };
+
 export const nodeTypes = {
+  history: GroupCard,
+  historyHead: GroupHeadCard,
+  branch: BranchCard,
   prompt: PromptCard,
   discussion: DiscussionCard,
   frame: SnapshotFrame,

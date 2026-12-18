@@ -47,14 +47,16 @@ export function sheetPath(ws: WorksheetRef, sub = ""): string {
 export const api = {
   config: () => call<Config>("GET", "/api/config"),
   folders: () => call<{ root: string; folders: FolderChoice[] }>("GET", "/api/folders"),
+  createFolder: (name: string) => call<FolderChoice>("POST", "/api/folders", { name }),
   list: (folder: string) => call<WorksheetSummary[]>("GET", `/api/worksheets?folder=${encodeURIComponent(folder)}`),
   create: (prompt: string, folder: string, title: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, folder, title }),
   rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
-  prompt: (ws: WorksheetRef, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt }),
-  answer: (ws: WorksheetRef, answers: Record<string, string>, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/answers"), { answers, note }),
-  retry: (ws: WorksheetRef) => call<WorksheetView>("POST", sheetPath(ws, "/retry")),
+  prompt: (ws: WorksheetRef, branchId: string, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt, branchId }),
+  answer: (ws: WorksheetRef, branchId: string, answers: Record<string, string>, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/answers"), { answers, note, branchId }),
+  retry: (ws: WorksheetRef, branchId: string) => call<WorksheetView>("POST", sheetPath(ws, "/retry"), { branchId }),
+  createBranch: (ws: WorksheetRef, name: string, fromSnapshotId: string) => call<WorksheetView & { branchId: string }>("POST", sheetPath(ws, "/branches"), { name, fromSnapshotId }),
+  merge: (ws: WorksheetRef, targetBranchId: string, sourceBranchId: string, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/merges"), { targetBranchId, sourceBranchId, note }),
   exportSnapshot: (ws: WorksheetRef, snapshotId: string, dir: string) => call<WorksheetView>("POST", sheetPath(ws, "/export"), { snapshotId, dir }),
-  savePositions: (ws: WorksheetRef, positions: Record<string, { x: number; y: number }>) => call<void>("PUT", sheetPath(ws, "/positions"), { positions }),
 };
 
 const MAX_ACTIVITY = 40;

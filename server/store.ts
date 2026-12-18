@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ActivityEvent, Worksheet, WorksheetSummary } from "../shared/model.ts";
+import { MAIN_BRANCH, type ActivityEvent, type Worksheet, type WorksheetSummary } from "../shared/model.ts";
+import { upgrade } from "./branches.ts";
 
 /** Where a project folder keeps its worksheets, relative to the folder. */
 export const WORKSHEETS_DIR = ".autospec/worksheets";
@@ -74,9 +75,9 @@ export class WorksheetStore {
       exportDir,
       createdAt: now,
       updatedAt: now,
+      branches: [{ id: MAIN_BRANCH, name: "main", createdAt: now }],
       rounds: [],
       snapshots: [],
-      positions: {},
     };
     this.folders.set(ws.id, folder);
     await this.save(ws);
@@ -93,7 +94,7 @@ export class WorksheetStore {
     if (!isId(id) || !folder) throw new Error(`No worksheet ${id}`);
     const cached = this.cache.get(id);
     if (cached) return cached;
-    const ws = JSON.parse(await readFile(file(folder, id), "utf8")) as Worksheet;
+    const ws = upgrade(JSON.parse(await readFile(file(folder, id), "utf8")));
     // The file's location says which folder it belongs to, wherever the repo was cloned.
     ws.folder = folder;
     this.cache.set(id, ws);

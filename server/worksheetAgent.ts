@@ -2,7 +2,23 @@ import { randomUUID } from "node:crypto";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { stat } from "node:fs/promises";
-import { DecisionSource, MessageRole, RoundStatus, latestSnapshot, type Round, type Worksheet } from "../shared/model.ts";
+import {
+  DecisionSource,
+  MAIN_BRANCH,
+  MessageRole,
+  RoundStatus,
+  branchOf,
+  branchRound,
+  commonAncestor,
+  headSnapshot,
+  isOpen,
+  lineage,
+  type Round,
+  type Snapshot,
+  type Worksheet,
+} from "../shared/model.ts";
+import { compare, structuralChanges } from "../shared/diff.ts";
+import { checkMerge } from "./branches.ts";
 import type { AgentRunner } from "./agentRunner.ts";
 import { MANIFEST } from "./exporter.ts";
 import { FolderReader } from "./folder.ts";
@@ -14,7 +30,7 @@ import type { WorksheetStore } from "./store.ts";
 
 /**
  * The worksheet agent. Each step of a round is one Claude Agent SDK run that
- * resumes the worksheet's session, so the agent keeps the whole conversation:
+ * resumes its branch's session, so the agent keeps the whole conversation:
  * the user's prompt starts a round, the agent asks questions and ends its
  * turn, the user's answers start the next step, and the round ends when the
  * agent takes a snapshot. Its tools read the worksheet's folder and write
@@ -32,6 +48,7 @@ const ROUND_TOOLS = [
   "ask_questions",
   "record_decisions",
   "read_draft",
+  "read_snapshot",
   "upsert_requirements_doc",
   "upsert_architecture_doc",
   "upsert_wireframe",
@@ -135,9 +152,22 @@ Read another feature with read_feature when this one touches it. Reuse its terms
 3. The user's answers come as the next message. Record them, and your own assumptions, with record_decisions. Ask more batches as the question rules say.
 4. Write the documents: upsert_requirements_doc and upsert_architecture_doc, one document per call, the whole document each time. Keep keys and IDs stable across snapshots, and continue numbering when you add requirements or ADRs.
 5. Draw the wireframes for the requirements you wrote, with upsert_wireframe, following the wireframe rules.
-6. take_snapshot with a one or two sentence summary ends the round. Then reply with a short note to the user: what the snapshot holds, and what they could refine next.
+6. take_snapshot ends the round (see below for what it asks). Then reply with a short note to the user: what the snapshot holds, and what they could refine next.
 
-A follow-up round starts from a draft that is a copy of the latest snapshot (read_draft shows it). Change only what the user's request touches: revise documents in place, add new ones, remove ones that no longer apply. Untouched documents stay as they are. Revise a wireframe when the requirements it depicts changed (read_wireframe gives its HTML), draw one for a new requirements document with a user interface, and remove one whose document is gone.
+A follow-up round starts from a draft that is a copy of the branch's latest snapshot (read_draft shows it). Change only what the user's request touches: revise documents in place, add new ones, remove ones that no longer apply. Untouched documents stay as they are. Revise a wireframe when the requirements it depicts changed (read_wireframe gives its HTML), draw one for a new requirements document with a user interface, and remove one whose document is gone.
+
+# Iterations, themes and small changes
+
+The worksheet works like version control: it shows each branch's latest iteration in full and rolls the earlier ones up, so take_snapshot asks you how to file the new snapshot.
+
+- small: true for a small change, such as rewording, fixing a criterion's text or adjusting a wireframe's labels, that adds and removes nothing. The worksheet folds it into the iteration before it, as a loop labeled with smallLabel ("Reworded 3 criteria"). Anything that adds or removes a document, wireframe, requirement, acceptance criterion or ADR is never small, and the tool files it as a significant change whatever you say. Answering a question that changes a decision is significant too, even when the edit is short.
+- theme: a short name for the line of work this iteration belongs to, e.g. "Voting and shopping list". Use the theme the round's message gives when this iteration continues it, and a new name when the work moves on to something else. Earlier iterations with the same theme roll up into one group on the worksheet, so a theme should cover a few iterations, not one.
+
+# Branches and merges
+
+A worksheet has branches, like git. Each round works on one branch and starts from that branch's latest snapshot; the round's message names the branch when it isn't the main one. Other features of the project see the main branch.
+
+A merge round brings another branch's changes into this one. Its message gives both branches' iterations since they parted and what each changed. The draft starts as this branch's latest snapshot: bring in the other branch's changes (read_snapshot shows any snapshot in full), keeping both sides' work. Where both changed the same thing in different ways, ask the user which to keep. A merge is always a significant change.
 
 # How wireframes run
 
@@ -166,47 +196,113 @@ export class WorksheetAgent {
     return this.running.has(worksheetId);
   }
 
-  /** Starts a round with the user's prompt: a new product, or a change to the latest snapshot. */
-  async startRound(worksheetId: string, prompt: string): Promise<void> {
+  /** Starts a round on a branch with the user's prompt: a new product, or a change to the branch's latest snapshot. */
+  async startRound(worksheetId: string, branchId: string, prompt: string): Promise<void> {
     this.assertIdle(worksheetId);
     const ws = await this.store.get(worksheetId);
-    const open = ws.rounds.at(-1);
-    if (open && open.status !== RoundStatus.Done && open.status !== RoundStatus.Failed) {
-      throw new Error("Finish the current round first: answer the agent's questions.");
+    const branch = branchOf(ws, branchId);
+    if (!branch) throw new Error("No such branch.");
+    if (isOpen(branchRound(ws, branchId))) throw new Error("Finish the current round first: answer the agent's questions.");
+    const base = headSnapshot(ws, branchId);
+    const round = await this.addRound(worksheetId, { branchId, prompt, baseSnapshotId: base?.id });
+    const on = branchId === MAIN_BRANCH ? "" : ` on branch "${branch.name}"`;
+    const theme = base ? themeOf(ws, base.id) : undefined;
+    const message = base
+      ? `Round ${round.number}${on}. The draft starts as a copy of snapshot ${base.number} (read_draft shows it)${theme ? `, from the iteration with the theme "${theme}"` : ""}. The user asks:\n\n${prompt}`
+      : `Round 1 of the new feature "${ws.title}"${on}. The user's prompt:\n\n${prompt}`;
+    this.step(worksheetId, round.id, message);
+  }
+
+  /**
+   * Merges one branch into another. When the target has nothing new since the
+   * other branch left it, the merge takes the other branch's documents as they
+   * are; otherwise the agent combines the two in a merge round.
+   */
+  async merge(worksheetId: string, targetId: string, sourceId: string, note: string): Promise<void> {
+    this.assertIdle(worksheetId);
+    const ws = await this.store.get(worksheetId);
+    const bad = checkMerge(ws, targetId, sourceId);
+    if (bad) throw new Error(bad);
+    const target = branchOf(ws, targetId)!;
+    const source = branchOf(ws, sourceId)!;
+    const into = headSnapshot(ws, targetId)!;
+    const from = headSnapshot(ws, sourceId)!;
+    const base = commonAncestor(ws, into.id, from.id);
+    const prompt = `Merge "${source.name}" into "${target.name}"${note.trim() ? `\n\n${note.trim()}` : ""}`;
+
+    if (base?.id === into.id) {
+      const round = await this.addRound(worksheetId, { branchId: targetId, prompt, baseSnapshotId: into.id, mergeSnapshotId: from.id, mergeBranchId: sourceId });
+      await this.store.update(worksheetId, (w) => {
+        const r = w.rounds.find((x) => x.id === round.id)!;
+        const snap = takeSnapshot(into, draftFrom(from), {
+          roundId: r.id,
+          branchId: targetId,
+          parents: [into.id, from.id],
+          number: w.snapshots.length + 1,
+          summary: `Merged "${source.name}": ${from.summary}`,
+          theme: themeOf(w, from.id),
+        });
+        w.snapshots.push(snap);
+        r.snapshotId = snap.id;
+        r.status = RoundStatus.Done;
+        delete r.draft;
+        r.messages.push({ role: MessageRole.Agent, text: `Nothing had changed on "${target.name}" since "${source.name}" left it, so snapshot ${snap.number} takes "${source.name}" as it is.`, at: new Date().toISOString() });
+        settleHeads(w, snap, sourceId);
+      });
+      return;
     }
-    const base = latestSnapshot(ws);
+
+    const round = await this.addRound(worksheetId, { branchId: targetId, prompt, baseSnapshotId: into.id, mergeSnapshotId: from.id, mergeBranchId: sourceId });
+    const since = (head: Snapshot) => lineage(ws, head.id).filter((s) => !base || s.number > base.number);
+    const changed = (head: Snapshot) => {
+      const { changes, removed } = compare(base, head);
+      const keys = Object.entries(changes).filter(([, c]) => c !== "unchanged").map(([k, c]) => `${k} (${c})`);
+      return [...keys, ...removed.map((k) => `${k} (removed)`)].join(", ") || "nothing";
+    };
+    const iterations = (head: Snapshot) => since(head).map((s) => `  - snapshot ${s.number}: ${s.summary}`).join("\n") || "  - none";
+    const message = [
+      `Round ${round.number} is a merge: bring branch "${source.name}" (snapshot ${from.number}) into branch "${target.name}" (snapshot ${into.number}). The draft starts as a copy of snapshot ${into.number}.`,
+      base ? `They parted at snapshot ${base.number}.` : "They have no snapshot in common.",
+      `"${target.name}" since then:\n${iterations(into)}\n  Changed: ${changed(into)}`,
+      `"${source.name}" since then:\n${iterations(from)}\n  Changed: ${changed(from)}`,
+      "read_snapshot shows any of these snapshots in full.",
+      note.trim() ? `The user adds: ${note.trim()}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    this.step(worksheetId, round.id, message);
+  }
+
+  /** Adds a round to a branch. A failed round on it that never made a snapshot is replaced by the new one. */
+  private async addRound(worksheetId: string, start: Pick<Round, "branchId" | "prompt" | "baseSnapshotId" | "mergeSnapshotId" | "mergeBranchId">): Promise<Round> {
+    const ws = await this.store.get(worksheetId);
+    const base = ws.snapshots.find((s) => s.id === start.baseSnapshotId);
+    const now = new Date().toISOString();
     const round: Round = {
       id: randomUUID(),
-      number: ws.rounds.length + 1,
-      prompt,
-      createdAt: new Date().toISOString(),
-      baseSnapshotId: base?.id,
+      number: 0,
+      ...start,
+      createdAt: now,
       status: RoundStatus.Working,
-      messages: [{ role: MessageRole.User, text: prompt, at: new Date().toISOString() }],
+      messages: [{ role: MessageRole.User, text: start.prompt, at: now }],
       questions: [],
       decisions: [],
       draft: draftFrom(base),
     };
     await this.store.update(worksheetId, (w) => {
-      // A failed round that never made a snapshot is replaced by the new one.
-      const last = w.rounds.at(-1);
-      if (last && last.status === RoundStatus.Failed && !last.snapshotId) {
-        w.rounds.pop();
-        round.number = w.rounds.length + 1;
-      }
+      const last = branchRound(w, start.branchId);
+      if (last && last.status === RoundStatus.Failed && !last.snapshotId) w.rounds.splice(w.rounds.indexOf(last), 1);
+      round.number = Math.max(0, ...w.rounds.map((r) => r.number)) + 1;
       w.rounds.push(round);
     });
-    const message = base
-      ? `Round ${round.number}. The draft starts as a copy of snapshot ${base.number} (read_draft shows it). The user asks:\n\n${prompt}`
-      : `Round 1 of the new feature "${ws.title}". The user's prompt:\n\n${prompt}`;
-    this.step(worksheetId, round.id, message);
+    return round;
   }
 
-  /** The user's answers to the open questions, and anything else they want to say. */
-  async answer(worksheetId: string, answers: Record<string, string>, note: string): Promise<void> {
+  /** The user's answers to the open questions on a branch, and anything else they want to say. */
+  async answer(worksheetId: string, branchId: string, answers: Record<string, string>, note: string): Promise<void> {
     this.assertIdle(worksheetId);
     const ws = await this.store.get(worksheetId);
-    const round = ws.rounds.at(-1);
+    const round = branchRound(ws, branchId);
     if (!round || round.status !== RoundStatus.AwaitingAnswers) throw new Error("The agent isn't waiting for answers.");
     const lines: string[] = [];
     for (const q of round.questions.filter((q) => !q.answer)) {
@@ -216,7 +312,7 @@ export class WorksheetAgent {
     if (note.trim()) lines.push(`\nThe user adds: ${note.trim()}`);
     const message = lines.length ? `The user's answers:\n${lines.join("\n")}` : "The user has nothing to add. Go on.";
     await this.store.update(worksheetId, (w) => {
-      const r = w.rounds.at(-1)!;
+      const r = w.rounds.find((x) => x.id === round.id)!;
       for (const q of r.questions) if (!q.answer && answers[q.id]?.trim()) q.answer = answers[q.id]!.trim();
       const said = [
         ...r.questions.filter((q) => answers[q.id]?.trim()).map((q) => `${q.text} → ${answers[q.id]!.trim()}`),
@@ -228,21 +324,20 @@ export class WorksheetAgent {
     this.step(worksheetId, round.id, message);
   }
 
-  /** Runs the failed step of the current round again. */
-  async retry(worksheetId: string): Promise<void> {
+  /** Runs the failed step of a branch's current round again. */
+  async retry(worksheetId: string, branchId: string): Promise<void> {
     this.assertIdle(worksheetId);
     const ws = await this.store.get(worksheetId);
-    const round = ws.rounds.at(-1);
+    const round = branchRound(ws, branchId);
     if (!round || round.status !== RoundStatus.Failed || !round.lastInput) throw new Error("There is nothing to retry.");
     await this.store.update(worksheetId, (w) => {
-      const r = w.rounds.at(-1)!;
+      const r = w.rounds.find((x) => x.id === round.id)!;
       r.status = RoundStatus.Working;
       delete r.error;
     });
     this.step(worksheetId, round.id, `The previous attempt at this step stopped before it finished. Pick up where it left off; read_draft shows what is saved. The step was:\n\n${round.lastInput}`);
   }
 
-  /** Marks steps a restarted server can't finish as failed, so they can be retried. */
   /**
    * Marks steps that no agent here is running as failed, so they can be
    * retried: a step cut off when the server restarted, or a worksheet saved
@@ -252,11 +347,13 @@ export class WorksheetAgent {
     for (const id of ids) {
       if (this.running.has(id)) continue;
       const ws = await this.store.get(id).catch(() => null);
-      if (!ws || ws.rounds.at(-1)?.status !== RoundStatus.Working) continue;
+      if (!ws?.rounds.some((r) => r.status === RoundStatus.Working)) continue;
       await this.store.update(ws.id, (w) => {
-        const r = w.rounds.at(-1)!;
-        r.status = RoundStatus.Failed;
-        r.error = "This step was cut off before it finished.";
+        for (const r of w.rounds) {
+          if (r.status !== RoundStatus.Working) continue;
+          r.status = RoundStatus.Failed;
+          r.error = "This step was cut off before it finished.";
+        }
       });
     }
   }
@@ -290,9 +387,12 @@ export class WorksheetAgent {
       const rules = await loadRules(ws.folder, this.builtInRules);
       const own = rules.filter((r) => r.source === "project").map((r) => r.name);
       if (own.length) activity(`Using the project's own ${own.join(", ")}`);
-      const resume = ws.sessionId && ws.sessionHost === this.sessionHost ? ws.sessionId : undefined;
-      const fresh = !resume && ws.rounds.some((r) => r.messages.some((m) => m.role === MessageRole.Agent));
-      if (fresh) activity("The earlier conversation was on another machine: starting a new one from the worksheet");
+      const round = ws.rounds.find((r) => r.id === roundId)!;
+      const branch = branchOf(ws, round.branchId)!;
+      const resume = branch.sessionId && branch.sessionHost === this.sessionHost ? branch.sessionId : undefined;
+      // A new branch, or a session from another machine: the agent learns the history from a recap.
+      const fresh = !resume && (!!round.baseSnapshotId || ws.rounds.some((r) => r.branchId === branch.id && r.messages.some((m) => m.role === MessageRole.Agent)));
+      if (fresh) activity(branch.sessionId ? "The earlier conversation was on another machine: starting a new one from the worksheet" : "Starting this branch's conversation from the worksheet");
       const features = await otherFeatures(this.store, ws);
       const result = await this.agent.run({
         label: `worksheet ${worksheetId} round ${roundId}`,
@@ -305,9 +405,8 @@ export class WorksheetAgent {
         onText: (t) => activity(t.length > 160 ? `${t.slice(0, 160)}…` : t),
       });
       await this.store.update(worksheetId, (w) => {
-        w.sessionId = result.sessionId;
-        w.sessionHost = this.sessionHost;
         const r = w.rounds.find((x) => x.id === roundId)!;
+        Object.assign(branchOf(w, r.branchId)!, { sessionId: result.sessionId, sessionHost: this.sessionHost });
         r.costUsd = (r.costUsd ?? 0) + result.costUsd;
         if (result.result) r.messages.push({ role: MessageRole.Agent, text: result.result, at: new Date().toISOString() });
         // Without a snapshot the agent is waiting on the user: for its questions, or for a reply.
@@ -384,7 +483,7 @@ export class WorksheetAgent {
             const ws = await this.store.get(worksheetId);
             if (id === worksheetId || this.store.folderOf(id) !== ws.folder) return problem(`There's no other feature with the id ${id}.`);
             const other = await this.store.get(id);
-            const snap = latestSnapshot(other);
+            const snap = headSnapshot(other);
             if (!snap) return text(`"${other.title}" has no snapshot yet.`);
             const wireframes = snap.wireframes.map(({ html: _html, ...rest }) => rest);
             return text(JSON.stringify({ feature: other.title, snapshot: snap.number, summary: snap.summary, requirements: snap.requirements, architecture: snap.architecture, wireframes }, null, 1));
@@ -444,6 +543,19 @@ export class WorksheetAgent {
           const wireframes = draft.wireframes.map(({ html, ...rest }) => ({ ...rest, htmlChars: html.length }));
           return text(JSON.stringify({ ...draft, wireframes }, null, 1));
         }),
+        tool(
+          "read_snapshot",
+          "Any snapshot of this worksheet, on any branch, by its number: its documents as JSON (wireframes without their HTML).",
+          { number: z.number().int().min(1) },
+          async ({ number }) => {
+            const ws = await this.store.get(worksheetId);
+            const snap = ws.snapshots.find((s) => s.number === number);
+            if (!snap) return problem(`There's no snapshot ${number}.`);
+            const branch = branchOf(ws, snap.branchId)?.name ?? snap.branchId;
+            const wireframes = snap.wireframes.map(({ html: _html, ...rest }) => rest);
+            return text(JSON.stringify({ snapshot: snap.number, branch, summary: snap.summary, theme: snap.theme, requirements: snap.requirements, architecture: snap.architecture, wireframes }, null, 1));
+          },
+        ),
         tool("read_wireframe", "A wireframe's HTML from this round's draft.", { key: Key }, async ({ key }) => {
           const ws = await this.store.get(worksheetId);
           const wf = ws.rounds.find((x) => x.id === roundId)?.draft?.wireframes.find((w) => w.key === key);
@@ -533,23 +645,42 @@ export class WorksheetAgent {
         tool(
           "take_snapshot",
           "Turn the draft into the round's snapshot, which ends the round. Then reply to the user with a short note.",
-          { summary: z.string().describe("One or two sentences: what this snapshot holds, or what changed since the last one.") },
-          async ({ summary }) => {
+          {
+            summary: z.string().describe("One or two sentences: what this snapshot holds, or what changed since the last one."),
+            theme: z.string().min(1).max(60).describe("The line of work this iteration belongs to, e.g. \"Voting and shopping list\": the theme the round's message gave when it continues it, a new name when it moves on."),
+            small: z.boolean().describe("True for a small change that adds and removes nothing, such as rewording. The worksheet folds it into the iteration before it."),
+            smallLabel: z.string().max(40).optional().describe('For a small change: a few words for the worksheet, e.g. "Reworded 3 criteria".'),
+          },
+          async ({ summary, theme, small, smallLabel }) => {
             const res = await update((r, w) => {
               const shut = closed(r);
-              if (shut) return shut;
+              if (shut) return { error: shut };
               const draft = r.draft ?? emptyDraft();
               const bad = checkDraft(draft);
-              if (bad) return `Fix the draft first:\n${bad}`;
+              if (bad) return { error: `Fix the draft first:\n${bad}` };
               const base = w.snapshots.find((s) => s.id === r.baseSnapshotId);
-              const snap = takeSnapshot(base, draft, r.id, w.snapshots.length + 1, summary);
+              // Only a change within the branch's own line that adds and removes nothing can be small.
+              const why = !small ? [] : !base ? ["is the first snapshot"] : base.branchId !== r.branchId ? ["starts a branch"] : r.mergeSnapshotId ? ["is a merge"] : structuralChanges(base, draft);
+              const isSmall = small && why.length === 0;
+              const merged = w.snapshots.find((s) => s.id === r.mergeSnapshotId);
+              const snap = takeSnapshot(base, draft, {
+                roundId: r.id,
+                branchId: r.branchId,
+                parents: [base?.id, merged?.id].filter((id): id is string => !!id),
+                number: w.snapshots.length + 1,
+                summary,
+                theme,
+                small: isSmall,
+                smallLabel: isSmall ? smallLabel?.trim() || "Small change" : undefined,
+              });
               w.snapshots.push(snap);
               r.snapshotId = snap.id;
               r.status = RoundStatus.Done;
               delete r.draft;
-              return null;
+              settleHeads(w, snap, r.mergeBranchId);
+              return { note: why.length ? ` Filed as a significant change: it ${why.slice(0, 3).join("; ")}.` : "" };
             });
-            return res ? problem(res) : text("Snapshot taken. Reply to the user with a short note.");
+            return "error" in res ? problem(res.error!) : text(`Snapshot taken.${res.note} Reply to the user with a short note.`);
           },
         ),
       ],
@@ -558,18 +689,40 @@ export class WorksheetAgent {
 }
 
 /**
- * What a new conversation needs to know to carry on a worksheet whose
- * earlier conversation isn't available: the rounds so far, and this round's
- * questions and decisions. The documents themselves are in the draft.
+ * A new snapshot becomes its branch's head. A branch it merged in is marked
+ * as merged, while its head is still what was merged; the main branch never is.
+ */
+function settleHeads(ws: Worksheet, snap: Snapshot, mergedBranchId?: string): void {
+  const branch = branchOf(ws, snap.branchId)!;
+  branch.headSnapshotId = snap.id;
+  delete branch.mergedInto;
+  const merged = mergedBranchId ? branchOf(ws, mergedBranchId) : undefined;
+  if (merged && merged.id !== branch.id && merged.id !== MAIN_BRANCH && merged.headSnapshotId === snap.parents[1]) merged.mergedInto = branch.id;
+}
+
+/** The theme of the iteration a snapshot belongs to: its own, or the nearest earlier one's. */
+export function themeOf(ws: Worksheet, snapshotId: string): string | undefined {
+  return lineage(ws, snapshotId).findLast((s) => s.theme)?.theme;
+}
+
+/**
+ * What a new conversation needs to know to carry on a branch whose earlier
+ * conversation isn't available, or a new branch: the rounds its latest
+ * snapshot was built on, and this round's questions and decisions. The
+ * documents themselves are in the draft.
  */
 export function recap(ws: Worksheet, roundId: string): string {
   const round = ws.rounds.find((r) => r.id === roundId);
-  const earlier = ws.rounds.filter((r) => r.id !== roundId && r.snapshotId);
+  const branch = round && branchOf(ws, round.branchId);
+  const history = lineage(ws, round?.baseSnapshotId);
   const lines = [
-    "This worksheet was started in an earlier conversation that isn't available here. What it holds so far:",
-    ...earlier.map((r) => {
-      const snap = ws.snapshots.find((s) => s.id === r.snapshotId);
-      return `- Round ${r.number}: "${r.prompt}" → snapshot ${snap?.number}: ${snap?.summary ?? ""}`;
+    branch && branch.id !== MAIN_BRANCH
+      ? `This is branch "${branch.name}" of the worksheet, started in a new conversation. The snapshots it builds on:`
+      : "This worksheet was started in an earlier conversation that isn't available here. What it holds so far:",
+    ...history.map((snap) => {
+      const r = ws.rounds.find((x) => x.id === snap.roundId);
+      const on = branchOf(ws, snap.branchId)?.name ?? snap.branchId;
+      return `- Round ${r?.number} on ${on}: "${r?.prompt ?? ""}" → snapshot ${snap.number}${snap.theme ? ` (theme "${snap.theme}")` : ""}: ${snap.summary}`;
     }),
   ];
   if (round) {

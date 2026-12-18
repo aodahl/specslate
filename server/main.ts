@@ -3,11 +3,13 @@ import { readFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { latestSnapshot, type Worksheet } from "../shared/model.ts";
+import { MAIN_BRANCH, type Worksheet } from "../shared/model.ts";
+import { newBranch } from "./branches.ts";
+import { branchExportDir } from "../shared/slug.ts";
 import { AgentRunner, type Effort } from "./agentRunner.ts";
 import { checkExportDir, defaultExportDir, exportSnapshot } from "./exporter.ts";
 import { otherFeatures } from "./features.ts";
-import { expandHome, listSubfolders, resolveFolder } from "./folder.ts";
+import { createSubfolder, expandHome, listSubfolders, resolveFolder } from "./folder.ts";
 import { WorksheetStore } from "./store.ts";
 import { WorksheetAgent } from "./worksheetAgent.ts";
 
@@ -114,6 +116,13 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       throw new HttpError(502, `Couldn't list the folders in ${config.root}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  if (path === "/api/folders" && method === "POST") {
+    const b = await body<{ name?: string }>(req);
+    const folder = await createSubfolder(config.root, str(b.name, "A folder name", 80)).catch((err: Error) => {
+      throw new HttpError(err.message.startsWith("There's already") ? 409 : 400, err.message);
+    });
+    return send(res, 201, folder);
+  }
   if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list(await openFolder(req)));
   if (path === "/api/worksheets" && method === "POST") {
     const b = await body<{ title?: string; folder?: string; prompt?: string }>(req);
@@ -127,7 +136,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const clash = (await store.list(folder)).find((s) => s.title.toLowerCase() === title.toLowerCase() || s.exportDir === exportDir);
     if (clash) throw new HttpError(409, `This folder already has a feature "${clash.title}". Open it, or choose another name.`);
     const ws = await store.create(title, folder, exportDir);
-    await act(() => agent.startRound(ws.id, prompt));
+    await act(() => agent.startRound(ws.id, MAIN_BRANCH, prompt));
     return send(res, 201, await view(await store.get(ws.id)));
   }
 
@@ -195,18 +204,40 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return;
   }
   if (sub === "/rounds" && method === "POST") {
-    const b = await body<{ prompt?: string }>(req);
+    const b = await body<{ prompt?: string; branchId?: string }>(req);
     const prompt = str(b.prompt, "A prompt");
-    await act(() => agent.startRound(id, prompt));
+    await act(() => agent.startRound(id, b.branchId ?? MAIN_BRANCH, prompt));
     return send(res, 202, await view(await store.get(id)));
   }
   if (sub === "/answers" && method === "POST") {
-    const b = await body<{ answers?: Record<string, string>; note?: string }>(req);
-    await act(() => agent.answer(id, b.answers ?? {}, b.note ?? ""));
+    const b = await body<{ answers?: Record<string, string>; note?: string; branchId?: string }>(req);
+    await act(() => agent.answer(id, b.branchId ?? MAIN_BRANCH, b.answers ?? {}, b.note ?? ""));
     return send(res, 202, await view(await store.get(id)));
   }
   if (sub === "/retry" && method === "POST") {
-    await act(() => agent.retry(id));
+    const b = await body<{ branchId?: string }>(req);
+    await act(() => agent.retry(id, b.branchId ?? MAIN_BRANCH));
+    return send(res, 202, await view(await store.get(id)));
+  }
+  if (sub === "/branches" && method === "POST") {
+    const b = await body<{ name?: string; fromSnapshotId?: string }>(req);
+    const name = str(b.name, "A branch name", 60);
+    const from = str(b.fromSnapshotId, "A snapshot id", 100);
+    let branchId = "";
+    await act(() =>
+      store.update(id, (w) => {
+        const branch = newBranch(w, name, from);
+        w.branches.push(branch);
+        branchId = branch.id;
+      }),
+    );
+    return send(res, 201, { ...(await view(await store.get(id))), branchId });
+  }
+  if (sub === "/merges" && method === "POST") {
+    const b = await body<{ targetBranchId?: string; sourceBranchId?: string; note?: string }>(req);
+    const target = str(b.targetBranchId, "The branch to merge into", 100);
+    const source = str(b.sourceBranchId, "The branch to merge", 100);
+    await act(() => agent.merge(id, target, source, b.note ?? ""));
     return send(res, 202, await view(await store.get(id)));
   }
   if (sub === "/export" && method === "POST") {
@@ -214,28 +245,22 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const snapshotId = str(b.snapshotId, "A snapshot id", 100);
     const snap = ws.snapshots.find((s) => s.id === snapshotId);
     if (!snap) throw new HttpError(404, "No such snapshot.");
-    if (snap.id !== latestSnapshot(ws)?.id) throw new HttpError(409, "Only the latest snapshot can be exported.");
+    const branch = ws.branches.find((x) => x.headSnapshotId === snap.id);
+    if (!branch) throw new HttpError(409, "Only a branch's latest snapshot can be exported.");
     let dir: string;
     let files: number;
     try {
-      dir = checkExportDir(b.dir ?? ws.exportDir);
+      dir = checkExportDir(b.dir ?? (branch.id === MAIN_BRANCH ? ws.exportDir : branchExportDir(ws.exportDir, branch.name)));
       files = await exportSnapshot(ws, snap, dir, await otherFeatures(store, ws));
     } catch (err) {
       throw new HttpError(409, err instanceof Error ? err.message : String(err));
     }
     await store.update(id, (w) => {
-      w.exportDir = dir;
+      // The feature's export folder is where its main branch goes.
+      if (branch.id === MAIN_BRANCH) w.exportDir = dir;
       w.snapshots.find((s) => s.id === snapshotId)!.export = { at: new Date().toISOString(), dir, files };
     });
     return send(res, 200, await view(await store.get(id)));
-  }
-  if (sub === "/positions" && method === "PUT") {
-    const b = await body<{ positions?: Record<string, { x: number; y: number }> }>(req);
-    const positions = Object.fromEntries(
-      Object.entries(b.positions ?? {}).filter(([, p]) => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map(([k, p]) => [k, { x: p.x, y: p.y }]),
-    );
-    await store.update(id, (w) => void Object.assign(w.positions, positions));
-    return send(res, 204, null);
   }
   throw new HttpError(404, "Not found.");
 }

@@ -1,20 +1,10 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Background,
-  BackgroundVariant,
-  Controls,
-  MiniMap,
-  ReactFlow,
-  ReactFlowProvider,
-  useNodesState,
-  useReactFlow,
-  type Edge,
-  type NodeMouseHandler,
-  type OnNodeDrag,
-} from "@xyflow/react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type NodeMouseHandler } from "@xyflow/react";
+import { MAIN_BRANCH, RoundStatus, branchOf, branchRound, type Worksheet } from "../../shared/model.ts";
+import { branchExportDir } from "../../shared/slug.ts";
 import { api, useWorksheet } from "./api.ts";
 import { buildGraph, type WorksheetNode } from "./graph.ts";
-import { nodeTypes, WorksheetContext, type WorksheetActions } from "./nodes.tsx";
+import { edgeTypes, nodeTypes, WorksheetContext, type WorksheetActions } from "./nodes.tsx";
 import { ChatPanel } from "./ChatPanel.tsx";
 import { DocPanel, type OpenDoc } from "./DocPanel.tsx";
 import { WireframeViewer, type OpenWireframe } from "./WireframeViewer.tsx";
@@ -27,22 +17,62 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
   const [openWireframe, setOpenWireframe] = useState<OpenWireframe | null>(null);
   const closeWireframe = useCallback(() => setOpenWireframe(null), []);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [unravelled, toggle] = useUnravelled(id);
+  const ws = view?.worksheet;
+
+  // The branch the chat is on: at first, the one worked on last.
+  const [chosenBranch, setBranch] = useState<string | null>(null);
+  const branchId = (ws && chosenBranch && branchOf(ws, chosenBranch) ? chosenBranch : ws?.rounds.at(-1)?.branchId) ?? MAIN_BRANCH;
+
+  // On a narrow screen the chat covers the canvas, and the header switches between them.
+  const [showChat, setShowChat] = useState(false);
+  const current = ws && branchRound(ws, branchId);
+  const needsYou = !view?.running && (current?.status === RoundStatus.AwaitingAnswers || current?.status === RoundStatus.Failed);
+  const roundCount = ws?.rounds.length;
+  const snapshotCount = ws?.snapshots.length;
+  useEffect(() => {
+    if (needsYou || roundCount === 0) setShowChat(true);
+  }, [needsYou, current?.id, roundCount]);
+  // A new snapshot just arrived: show it.
+  const [seenSnapshots, setSeenSnapshots] = useState(snapshotCount);
+  if (snapshotCount !== seenSnapshots) {
+    if (seenSnapshots !== undefined && snapshotCount !== undefined && snapshotCount > seenSnapshots) setShowChat(false);
+    setSeenSnapshots(snapshotCount);
+  }
 
   const exportSnapshot = useCallback(
     (snapshotId: string) => {
-      const ws = view?.worksheet;
       const snap = ws?.snapshots.find((s) => s.id === snapshotId);
-      if (!ws || !snap) return;
+      const branch = ws?.branches.find((b) => b.headSnapshotId === snapshotId);
+      if (!ws || !snap || !branch) return;
       const dir = window.prompt(
-        `Export snapshot ${snap.number} as Markdown and HTML files.\n\n` +
+        `Export snapshot ${snap.number}${branch.id === MAIN_BRANCH ? "" : ` (head of ${branch.name})`} as Markdown and HTML files.\n\n` +
           `Folder, relative to ${ws.folder}. Exporting again replaces the files of the last export there.`,
-        ws.exportDir,
+        snap.export?.dir ?? (branch.id === MAIN_BRANCH ? ws.exportDir : branchExportDir(ws.exportDir, branch.name)),
       );
       if (dir === null) return;
       setActionError(null);
       api.exportSnapshot(ws, snapshotId, dir).catch((e: Error) => setActionError(e.message));
     },
-    [view?.worksheet],
+    [ws],
+  );
+
+  const branchFrom = useCallback(
+    (snapshotId: string) => {
+      const snap = ws?.snapshots.find((s) => s.id === snapshotId);
+      if (!ws || !snap) return;
+      const name = window.prompt(`New branch from snapshot ${snap.number}.\n\nName it after what it will try, e.g. "guest checkout".`);
+      if (!name?.trim()) return;
+      setActionError(null);
+      api.createBranch(ws, name.trim(), snapshotId).then(
+        (r) => {
+          setBranch(r.branchId);
+          setShowChat(true);
+        },
+        (e: Error) => setActionError(e.message),
+      );
+    },
+    [ws],
   );
 
   const actions = useMemo<WorksheetActions | null>(
@@ -53,39 +83,45 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
         openDoc: (roundId, key) => setOpenDoc({ roundId, key }),
         exportSnapshot,
         openWireframe: (roundId, key) => setOpenWireframe({ roundId, key }),
+        toggle,
+        branchFrom,
+        selectBranch: setBranch,
       },
-    [view, exportSnapshot],
+    [view, exportSnapshot, toggle, branchFrom],
   );
 
-  if (!view || !actions) {
+  if (!view || !actions || !ws) {
     return <div className="loading">{error ?? "Loading worksheet…"}</div>;
   }
-  const ws = view.worksheet;
   return (
     <WorksheetContext.Provider value={actions}>
       <div className="sheet-page">
         <header className="sheet-header">
-          <button className="secondary small" onClick={() => navigate(null, folder)}>
-            ← Worksheets
+          <button className="secondary small" onClick={() => navigate(null, folder)} aria-label="Back to worksheets">
+            ←<span className="wide-only"> Worksheets</span>
           </button>
           <h1 title={ws.title}>{ws.title}</h1>
-          <span className="muted" title={ws.folder}>
+          <span className="muted wide-only" title={ws.folder}>
             {baseName(ws.folder)}
           </span>
           <span className="grow" />
           {view.running && <span className="status-working">Agent working…</span>}
-          {(error || actionError) && (
-            <span className="error" onClick={() => setActionError(null)}>
-              {error ?? actionError}
-            </span>
-          )}
+          <button className="secondary small narrow-only chat-toggle" onClick={() => setShowChat((v) => !v)} aria-pressed={showChat}>
+            {showChat ? "Worksheet" : "Chat"}
+            {needsYou && !showChat && <span className="badge-dot" aria-label="needs your reply" />}
+          </button>
         </header>
-        <div className="sheet-body">
+        {(error || actionError) && (
+          <div className="sheet-error error" onClick={() => setActionError(null)}>
+            {error ?? actionError}
+          </div>
+        )}
+        <div className={`sheet-body${showChat ? " show-chat" : ""}`}>
           <ReactFlowProvider>
-            <Canvas />
+            <Canvas unravelled={unravelled} branchId={branchId} />
           </ReactFlowProvider>
           {openDoc && <DocPanel worksheet={ws} features={view.features} open={openDoc} onClose={() => setOpenDoc(null)} />}
-          <ChatPanel worksheet={ws} running={view.running} activity={activity} />
+          <ChatPanel worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
         </div>
         {openWireframe && <WireframeViewer worksheet={ws} open={openWireframe} onOpen={setOpenWireframe} onClose={closeWireframe} />}
       </div>
@@ -93,36 +129,62 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
   );
 }
 
-function Canvas() {
+/** The groups and loops unravelled on this worksheet. A view of the worksheet, so kept in this browser, not in the worksheet. */
+function useUnravelled(worksheetId: string): [ReadonlySet<string>, (id: string) => void] {
+  const key = `autospec.unravelled.${worksheetId}`;
+  const [set, setSet] = useState<ReadonlySet<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggle = useCallback(
+    (id: string) =>
+      setSet((old) => {
+        const next = new Set(old);
+        if (!next.delete(id)) next.add(id);
+        localStorage.setItem(key, JSON.stringify([...next]));
+        return next;
+      }),
+    [key],
+  );
+  return [set, toggle];
+}
+
+function Canvas({ unravelled, branchId }: { unravelled: ReadonlySet<string>; branchId: string }) {
   const { worksheet, running, openWireframe } = useActionsFromContext();
   const { fitView } = useReactFlow();
-  const moved = useRef<Record<string, { x: number; y: number }>>({});
-  const built = useMemo(() => {
-    const withMoves = { ...worksheet, positions: { ...worksheet.positions, ...moved.current } };
-    return buildGraph(withMoves, running);
-  }, [worksheet, running]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<WorksheetNode>(built.nodes);
-  const edges: Edge[] = built.edges;
+  const { nodes, edges, focus } = useMemo(() => buildGraph(worksheet, running, unravelled, branchId), [worksheet, running, unravelled, branchId]);
 
-  useEffect(() => setNodes(built.nodes), [built.nodes, setNodes]);
-
-  // Fit the whole worksheet in view when it first loads and whenever a node is added.
-  const shape = `${worksheet.rounds.length}:${worksheet.snapshots.length}:${worksheet.rounds.at(-1)?.draft ? "d" : ""}`;
+  // Fit the worksheet in view when it first loads, whenever a node is added, when the chat moves to
+  // another branch, and when the layout switches between phone and desktop or the screen turns sideways.
+  // A narrow screen would shrink the whole worksheet past reading, so there, and when changing branch,
+  // it shows where the chat's branch is now: its round still going, or its head.
+  const shape = worksheetShape(worksheet);
+  const focusIds = (focus[branchId] ?? []).join(" ");
+  const [fittedBranch, setFittedBranch] = useState(branchId);
   useEffect(() => {
-    const t = setTimeout(() => void fitView({ padding: 0.12, duration: 400, maxZoom: 1 }), 60);
-    return () => clearTimeout(t);
-  }, [shape, fitView]);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const fit = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const toBranch = fittedBranch !== branchId || window.matchMedia(NARROW).matches;
+        const onBranch = focusIds ? focusIds.split(" ").map((id) => ({ id })) : undefined;
+        void fitView(toBranch && onBranch ? { padding: 0.15, duration: 400, maxZoom: 1, nodes: onBranch } : { padding: 0.12, duration: 400, maxZoom: 1 });
+        setFittedBranch(branchId);
+      }, 60);
+    };
+    fit();
+    const queries = [window.matchMedia(NARROW), window.matchMedia("(orientation: portrait)")];
+    for (const q of queries) q.addEventListener("change", fit);
+    return () => {
+      clearTimeout(t);
+      for (const q of queries) q.removeEventListener("change", fit);
+    };
+    // fittedBranch is only read, to tell a change of branch; setting it needs no refit.
+  }, [shape, branchId, focusIds, fitView]);
 
-  const onNodeDragStop: OnNodeDrag<WorksheetNode> = useCallback(
-    (_e, _node, dragged) => {
-      const positions = Object.fromEntries(dragged.map((n) => [n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) }]));
-      Object.assign(moved.current, positions);
-      void api.savePositions(worksheet, positions);
-    },
-    [worksheet],
-  );
-
-  // A click, not a drag: React Flow sends no click when the node was moved.
   const onNodeClick: NodeMouseHandler<WorksheetNode> = useCallback(
     (_e, node) => {
       if (node.type === "wireframe") openWireframe(node.data.roundId, node.data.wireframe.key);
@@ -136,9 +198,9 @@ function Canvas() {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onNodeDragStop={onNodeDragStop}
+        edgeTypes={edgeTypes}
         onNodeClick={onNodeClick}
+        nodesDraggable={false}
         nodesConnectable={false}
         edgesFocusable={false}
         minZoom={0.1}
@@ -155,11 +217,21 @@ function Canvas() {
   );
 }
 
+/** Changes when a node is added to the worksheet: a round, a snapshot, a branch or a draft's first document. */
+function worksheetShape(ws: Worksheet): string {
+  return `${ws.rounds.length}:${ws.snapshots.length}:${ws.branches.length}:${ws.rounds.filter((r) => r.draft?.requirements.length).length}`;
+}
+
+/** Matches the narrow-screen layout in styles.css. */
+const NARROW = "(max-width: 760px), (max-height: 500px)";
+
 function miniMapColor(n: WorksheetNode): string {
   if (n.type === "prompt") return "#e8dcc4";
   if (n.type === "discussion") return "#f5ecd0";
   if (n.type === "frame" || n.type === "wireframes") return "#eef0f4";
   if (n.type === "wireframe") return "#f3d9c9";
+  if (n.type === "history" || n.type === "historyHead") return "#dfe3ec";
+  if (n.type === "branch") return "#c9d3f5";
   return n.data.kind === "requirements" ? "#d9d2f5" : "#c7ecf2";
 }
 

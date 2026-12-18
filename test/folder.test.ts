@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FolderReader, globToRegExp, isInside, listSubfolders, resolveFolder } from "../server/folder.ts";
+import { createSubfolder, FolderReader, globToRegExp, isInside, listSubfolders, resolveFolder } from "../server/folder.ts";
 import { loadRules, rulesPrompt } from "../server/rules.ts";
 
 async function fixture(): Promise<{ root: string; outside: string; done: () => Promise<void> }> {
@@ -119,5 +119,17 @@ test("a folder's .autospec/rules replace built-in rules of the same name", async
     assert.doesNotMatch(prompt, /Ignored/);
   } finally {
     await done();
+  }
+});
+
+test("createSubfolder makes a new folder in the root, and refuses bad or taken names", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "autospec-new-")));
+  try {
+    assert.deepEqual(await createSubfolder(root, "  meal planner "), { name: "meal planner", path: join(root, "meal planner") });
+    assert.deepEqual(await listSubfolders(root), [{ name: "meal planner", path: join(root, "meal planner") }]);
+    await assert.rejects(createSubfolder(root, "meal planner"), /already/);
+    for (const bad of ["", ".hidden", "..", "a/b", "../escape", "trailing."]) await assert.rejects(createSubfolder(root, bad), /Name the folder/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

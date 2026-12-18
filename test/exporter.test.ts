@@ -26,7 +26,7 @@ function wf(key: string, requirementsKey: string): Wireframe {
 
 async function worksheet(): Promise<{ ws: Worksheet; done: () => Promise<void> }> {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "autospec-export-")));
-  const ws: Worksheet = { id: "11111111-1111-1111-1111-111111111111", title: "Meal planner", folder, exportDir: "specs/meal-planner", createdAt: "", updatedAt: "", rounds: [], snapshots: [], positions: {} };
+  const ws: Worksheet = { id: "11111111-1111-1111-1111-111111111111", title: "Meal planner", folder, exportDir: "specs/meal-planner", createdAt: "", updatedAt: "", branches: [{ id: "main", name: "main", createdAt: "" }], rounds: [], snapshots: [] };
   return { ws, done: () => rm(folder, { recursive: true, force: true }) };
 }
 
@@ -35,7 +35,7 @@ const exists = (p: string) => access(p).then(() => true, () => false);
 test("an export writes the documents, wireframes, an index and a manifest, with links between them", async () => {
   const { ws, done } = await worksheet();
   try {
-    const snap = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [arch("arch-store", ["req-list"])], wireframes: [wf("wf-list", "req-list")] }, "r1", 1, "Lists and stores items.");
+    const snap = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [arch("arch-store", ["req-list"])], wireframes: [wf("wf-list", "req-list")] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "Lists and stores items." });
     assert.equal(await exportSnapshot(ws, snap, ws.exportDir), 4);
     const dir = join(ws.folder, "specs", "meal-planner");
     const reqMd = await readFile(join(dir, "requirements", "req-list.md"), "utf8");
@@ -60,11 +60,11 @@ test("an export writes the documents, wireframes, an index and a manifest, with 
 test("exporting again replaces the files and removes only the ones autospec wrote before", async () => {
   const { ws, done } = await worksheet();
   try {
-    const first = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [arch("arch-store", ["req-list"])], wireframes: [wf("wf-list", "req-list")] }, "r1", 1, "first");
+    const first = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [arch("arch-store", ["req-list"])], wireframes: [wf("wf-list", "req-list")] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "first" });
     await exportSnapshot(ws, first, ws.exportDir);
     const dir = join(ws.folder, "specs", "meal-planner");
     await writeFile(join(dir, "requirements", "notes.md"), "mine");
-    const second = takeSnapshot(first, { requirements: [req("req-list")], architecture: [], wireframes: [] }, "r2", 2, "second");
+    const second = takeSnapshot(first, { requirements: [req("req-list")], architecture: [], wireframes: [] }, { roundId: "r2", branchId: "main", parents: [first.id], number: 2, summary: "second" });
     assert.equal(await exportSnapshot(ws, second, ws.exportDir), 2);
     assert.ok(await exists(join(dir, "requirements", "req-list.md")));
     assert.ok(!(await exists(join(dir, "architecture"))), "an emptied folder is removed");
@@ -78,7 +78,7 @@ test("exporting again replaces the files and removes only the ones autospec wrot
 test("an export won't write into a folder of someone else's files, another worksheet's export, or outside the folder", async () => {
   const { ws, done } = await worksheet();
   try {
-    const snap = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [], wireframes: [] }, "r1", 1, "first");
+    const snap = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [], wireframes: [] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "first" });
     await mkdir(join(ws.folder, "docs"));
     await writeFile(join(ws.folder, "docs", "plan.md"), "mine");
     await assert.rejects(exportSnapshot(ws, snap, "docs"), /didn't write/);

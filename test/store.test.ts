@@ -46,15 +46,15 @@ test("a new conversation gets a recap of the worksheet so far", async () => {
   const { recap } = await import("../server/worksheetAgent.ts");
   const { RoundStatus, DecisionSource } = await import("../shared/model.ts");
   const ws = {
-    id: "00000000-0000-0000-0000-000000000000", title: "t", folder: "/x", exportDir: "specs/t", createdAt: "", updatedAt: "", positions: {},
-    snapshots: [{ id: "s1", number: 1, roundId: "r1", createdAt: "", summary: "Lists items.", requirements: [], architecture: [], wireframes: [], changes: {}, removed: [] }],
+    id: "00000000-0000-0000-0000-000000000000", title: "t", folder: "/x", exportDir: "specs/t", createdAt: "", updatedAt: "", branches: [{ id: "main", name: "main", createdAt: "" }],
+    snapshots: [{ id: "s1", number: 1, roundId: "r1", branchId: "main", parents: [], createdAt: "", summary: "Lists items.", requirements: [], architecture: [], wireframes: [], changes: {}, removed: [] }],
     rounds: [
-      { id: "r1", number: 1, prompt: "build it", createdAt: "", status: RoundStatus.Done, messages: [], questions: [], decisions: [], snapshotId: "s1" },
-      { id: "r2", number: 2, prompt: "add sorting", createdAt: "", status: RoundStatus.AwaitingAnswers, messages: [], decisions: [{ id: "d", title: "Sort by name", detail: "Default.", source: DecisionSource.Agent }], questions: [{ id: "q1", text: "Which order?", options: [], answer: "Newest first" }] },
+      { id: "r1", number: 1, branchId: "main", prompt: "build it", createdAt: "", status: RoundStatus.Done, messages: [], questions: [], decisions: [], snapshotId: "s1" },
+      { id: "r2", number: 2, branchId: "main", baseSnapshotId: "s1", prompt: "add sorting", createdAt: "", status: RoundStatus.AwaitingAnswers, messages: [], decisions: [{ id: "d", title: "Sort by name", detail: "Default.", source: DecisionSource.Agent }], questions: [{ id: "q1", text: "Which order?", options: [], answer: "Newest first" }] },
     ],
   };
   const text = recap(ws, "r2");
-  assert.match(text, /Round 1: "build it" → snapshot 1: Lists items\./);
+  assert.match(text, /Round 1 on main: "build it" → snapshot 1: Lists items\./);
   assert.match(text, /Asked \(q1\): Which order\? → Newest first/);
   assert.match(text, /Decided \(agent\): Sort by name/);
 });

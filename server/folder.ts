@@ -1,4 +1,4 @@
-import { open, readdir, realpath, stat } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -88,6 +88,27 @@ export async function listSubfolders(root: string): Promise<FolderChoice[]> {
     .filter((e) => e.isDirectory() && !e.name.startsWith("."))
     .map((e) => ({ name: e.name, path: join(root, e.name) }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A name for a new project folder: one plain folder name, not hidden. */
+const FOLDER_NAME = /^[\p{L}\p{N}_][\p{L}\p{N} ._-]{0,79}$/u;
+
+/** Makes a new, empty project folder directly inside the root, and returns it as a choice. */
+export async function createSubfolder(root: string, input: string): Promise<FolderChoice> {
+  const name = input.trim();
+  if (!FOLDER_NAME.test(name) || name.endsWith(".")) {
+    throw new Error("Name the folder with letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit.");
+  }
+  const path = join(root, name);
+  try {
+    await mkdir(path);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") throw new Error(`There's already a folder or file called ${name} in ${root}.`);
+    if (code === "ENOENT") throw new Error(`There's no folder at ${root}.`);
+    throw err;
+  }
+  return { name, path };
 }
 
 /** A glob as a regular expression: `*` within a path segment, `**` across segments, `?` one character. */
