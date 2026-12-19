@@ -7,6 +7,7 @@ import { buildGraph, type WorksheetNode } from "./graph.ts";
 import { edgeTypes, nodeTypes, WorksheetContext, type WorksheetActions } from "./nodes.tsx";
 import { ChatPanel } from "./ChatPanel.tsx";
 import { DocPanel, type OpenDoc } from "./DocPanel.tsx";
+import { useShowChanges } from "./changes.ts";
 import { WireframeViewer, type OpenWireframe } from "./WireframeViewer.tsx";
 import { navigate } from "./App.tsx";
 import { baseName } from "./Home.tsx";
@@ -18,6 +19,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
   const closeWireframe = useCallback(() => setOpenWireframe(null), []);
   const [actionError, setActionError] = useState<string | null>(null);
   const [unravelled, toggle] = useUnravelled(id);
+  const [changesShown, showChanges] = useShowChanges(id);
   const ws = view?.worksheet;
 
   // The branch the chat is on: at first, the one worked on last.
@@ -120,10 +122,28 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           <ReactFlowProvider>
             <Canvas unravelled={unravelled} branchId={branchId} />
           </ReactFlowProvider>
-          {openDoc && <DocPanel worksheet={ws} features={view.features} open={openDoc} onClose={() => setOpenDoc(null)} />}
+          {openDoc && (
+            <DocPanel
+              worksheet={ws}
+              features={view.features}
+              open={openDoc}
+              showChanges={changesShown(openDoc.key)}
+              onShowChanges={(show) => showChanges(openDoc.key, show)}
+              onClose={() => setOpenDoc(null)}
+            />
+          )}
           <ChatPanel worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
         </div>
-        {openWireframe && <WireframeViewer worksheet={ws} open={openWireframe} onOpen={setOpenWireframe} onClose={closeWireframe} />}
+        {openWireframe && (
+          <WireframeViewer
+            worksheet={ws}
+            open={openWireframe}
+            showChanges={changesShown(openWireframe.key)}
+            onShowChanges={(show) => showChanges(openWireframe.key, show)}
+            onOpen={setOpenWireframe}
+            onClose={closeWireframe}
+          />
+        )}
       </div>
     </WorksheetContext.Provider>
   );

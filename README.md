@@ -73,6 +73,13 @@ Exporting again overwrites those files and deletes the ones the snapshot no long
 
 **Merging.** **Merge…** in the chat brings another branch into the chat's branch. If the chat's branch has nothing new since the other one left it, the merge simply takes the other branch's documents. Otherwise the agent runs a merge round: it is told what each branch changed since they parted, combines them, and asks you about anything both changed differently. The merge snapshot has both heads as parents, and the merged branch is marked as merged until it changes again.
 
+## Seeing what changed
+
+Every document and wireframe can show what changed since the snapshot before it. For a round still being written, it's compared with the snapshot the round started from. Changes are shown by default; **Hide changes** and **Show changes** switch them for each document and wireframe, and the page remembers the choice.
+
+- **Documents** read like suggestions in a shared document. Inserted words are underlined in green and deleted words struck through in red. A bar in the margin marks each changed block, and requirements, criteria, terms and ADRs that are new or removed show whole. A list at the top has a card per change, such as "Replace *votes* with *rankings*", and clicking a card jumps to that change.
+- **Wireframes** outline added elements in green and changed elements in orange. Removed elements come back where they were, faded and outlined in red dashes. A legend counts each kind. Only the page as written is compared: anything its scripts draw later isn't marked, and changes to its styles or scripts are only noted.
+
 ## Using the worksheet
 
 - **Hover** over a document to see its user stories or ADRs. **Click** it to open the whole document, which you can copy as Markdown. Hover over the discussion to see all of it.

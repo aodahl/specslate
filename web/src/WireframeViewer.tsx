@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { baseSnapshot, markWireframeChanges, type WireframeChanges } from "./changes.ts";
 import type { Wireframe, Worksheet } from "../../shared/model.ts";
 import { wireframeUrl } from "./nodes.tsx";
 
@@ -14,8 +15,27 @@ export function roundWireframes(ws: Worksheet, roundId: string): Wireframe[] {
   return snapshot?.wireframes ?? round?.draft?.wireframes ?? [];
 }
 
-/** A wireframe at full size, to click through. Tabs switch between the other wireframes of the same round. */
-export function WireframeViewer({ worksheet, open, onOpen, onClose }: { worksheet: Worksheet; open: OpenWireframe; onOpen: (o: OpenWireframe) => void; onClose: () => void }) {
+/**
+ * A wireframe at full size, to click through. Tabs switch between the other
+ * wireframes of the same round. With changes shown, the elements added or
+ * changed since the snapshot before are outlined, and where elements were
+ * removed is outlined dashed.
+ */
+export function WireframeViewer({
+  worksheet,
+  open,
+  showChanges,
+  onShowChanges,
+  onOpen,
+  onClose,
+}: {
+  worksheet: Worksheet;
+  open: OpenWireframe;
+  showChanges: boolean;
+  onShowChanges: (show: boolean) => void;
+  onOpen: (o: OpenWireframe) => void;
+  onClose: () => void;
+}) {
   const [narrow, setNarrow] = useState(false);
   const [reloads, setReloads] = useState(0);
   const wireframes = roundWireframes(worksheet, open.roundId);
@@ -24,6 +44,11 @@ export function WireframeViewer({ worksheet, open, onOpen, onClose }: { workshee
   const snapshot = worksheet.snapshots.find((s) => s.id === round?.snapshotId);
   const docs = snapshot?.requirements ?? round?.draft?.requirements ?? [];
   const doc = docs.find((d) => d.key === wireframe?.requirementsKey);
+  const base = baseSnapshot(worksheet, open.roundId);
+  const was = base?.wireframes.find((w) => w.key === open.key);
+  const changes = useMemo(() => (was && wireframe && was.html !== wireframe.html ? markWireframeChanges(was.html, wireframe.html) : null), [was, wireframe]);
+  const marks = changes ? changes.added + changes.changed + changes.removed : 0;
+  const showing = showChanges && !!changes;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -55,6 +80,16 @@ export function WireframeViewer({ worksheet, open, onOpen, onClose }: { workshee
           </div>
           <span className="grow" />
           <div className="wf-viewer-tools">
+            {changes && (
+              <button
+                className={`small ${showChanges ? "" : "secondary"}`}
+                aria-pressed={showChanges}
+                onClick={() => onShowChanges(!showChanges)}
+                title={`${showChanges ? "Hide" : "Show"} what changed since snapshot ${base!.number}`}
+              >
+                {showChanges ? "Hide changes" : `Show changes${marks ? ` (${marks})` : ""}`}
+              </button>
+            )}
             <div className="segmented">
               <button className={narrow ? "" : "on"} onClick={() => setNarrow(false)}>
                 Desktop
@@ -85,13 +120,16 @@ export function WireframeViewer({ worksheet, open, onOpen, onClose }: { workshee
         )}
         <div className="wf-stage">
           <iframe
-            key={`${url}#${reloads}`}
+            key={`${url}#${reloads}#${showing}`}
             className={narrow ? "narrow" : ""}
-            src={url}
+            {...(showing ? { srcDoc: changes!.html } : { src: url })}
             title={wireframe.title}
             sandbox="allow-scripts allow-forms allow-modals"
           />
         </div>
+        {showing && <ChangeLegend changes={changes!} since={base!.number} />}
+        {base && !was && <div className="wf-legend muted">New in this {snapshot ? "snapshot" : "draft"}: there is nothing earlier to compare it with.</div>}
+        {was && !changes && <div className="wf-legend muted">No changes since snapshot {base!.number}.</div>}
         <footer className="wf-viewer-footer">
           <span className="muted">{wireframe.summary}</span>
           <span className="wf-covers">
@@ -103,6 +141,21 @@ export function WireframeViewer({ worksheet, open, onOpen, onClose }: { workshee
           </span>
         </footer>
       </div>
+    </div>
+  );
+}
+
+/** What the outlines mean, with how many of each. */
+function ChangeLegend({ changes, since }: { changes: WireframeChanges; since: number }) {
+  const { added, changed, removed, stylesChanged } = changes;
+  return (
+    <div className="wf-legend">
+      <span className="muted">Since snapshot {since}:</span>
+      <span className="wf-key wf-key-added">{added} added</span>
+      <span className="wf-key wf-key-changed">{changed} changed</span>
+      <span className="wf-key wf-key-removed">{removed} removed</span>
+      {stylesChanged && <span className="muted">· its styles or scripts changed too</span>}
+      {!added && !changed && !removed && <span className="muted">· only its styles or scripts changed, which can't be outlined</span>}
     </div>
   );
 }

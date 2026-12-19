@@ -305,7 +305,7 @@ export function DocCard({ data }: NodeProps<DocNode>) {
     : `${data.doc.adrs.length} ADRs`;
   const firstLine = isReq ? data.doc.overview : data.doc.capabilitySummary;
   return (
-    <div className={`node doc-node ${isReq ? "doc-req" : "doc-arch"}`} onClick={() => openDoc(data.roundId, data.doc.key)}>
+    <div className={`node doc-node nopan ${isReq ? "doc-req" : "doc-arch"}`} onClick={() => openDoc(data.roundId, data.doc.key)}>
       {isReq ? <Handle type="target" position={Position.Right} id="supported" /> : <Handle type="source" position={Position.Left} id="supports" />}
       <div className="doc-top">
         <span className={`kind ${isReq ? "kind-req" : "kind-arch"}`}>{isReq ? `Requirements · ${data.doc.acronym}` : "Architecture"}</span>
@@ -383,7 +383,7 @@ export function WireframeCard({ data }: NodeProps<WireframeNode>) {
   const { worksheet } = useActions();
   const { wireframe, roundId, change, documentTitle } = data;
   return (
-    <div className="node wireframe-node" title="Open the wireframe to try it">
+    <div className="node wireframe-node nopan" title="Open the wireframe to try it">
       <div className="wf-thumb" style={{ width: WF_W, height: WF_THUMB_H }}>
         <iframe
           src={wireframeUrl(worksheet, roundId, wireframe.key, wireframe.html)}
