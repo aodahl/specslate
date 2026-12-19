@@ -246,6 +246,7 @@ function worksheetShape(ws: Worksheet): string {
 const NARROW = "(max-width: 760px), (max-height: 500px)";
 
 function miniMapColor(n: WorksheetNode): string {
+  if (n.type === "contents") return "transparent";
   if (n.type === "prompt") return "#e8dcc4";
   if (n.type === "discussion") return "#f5ecd0";
   if (n.type === "frame" || n.type === "wireframes") return "#eef0f4";

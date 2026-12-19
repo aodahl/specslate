@@ -6,6 +6,7 @@ import {
   WF_THUMB_H,
   WF_W,
   type BranchNode,
+  type ContentsNode,
   type DiscussionNode,
   type DocNode,
   type FrameNode,
@@ -133,7 +134,9 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
         <Flow outbound={false} />
         <Handle type="source" position={Position.Bottom} id="below" />
         <div className="frame-header">
-          <div className="node-kicker">Drafting snapshot {worksheet.snapshots.length + 1}…</div>
+          <div className="node-kicker">
+            <SnapshotIcon />
+            Drafting snapshot {worksheet.snapshots.length + 1}…</div>
           <div className="muted">{docCount} document{docCount === 1 ? "" : "s"} written so far</div>
         </div>
       </div>
@@ -151,6 +154,7 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
       <div className="frame-header">
         <div className="frame-title-row">
           <div className="node-kicker">
+            <SnapshotIcon />
             Snapshot {snapshot.number}
             {isHead && <span className="chip chip-latest">{branch.id === MAIN_BRANCH ? "Head" : `Head of ${branch.name}`}</span>}
           </div>
@@ -190,6 +194,28 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
 }
 
 /** Earlier iterations of a branch with one theme, rolled up into one node. */
+/** A camera: the mark of a snapshot. */
+export function SnapshotIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="snapshot-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
+  );
+}
+
+/** The box around a snapshot's documents and wireframes, labelled with what it holds. */
+export function ContentsBox({ data }: NodeProps<ContentsNode>) {
+  return (
+    <div className="contents-box">
+      <div className="contents-label">
+        <SnapshotIcon size={13} />
+        {data.number === null ? "In the draft" : `In snapshot ${data.number}`}: {data.parts.join(" · ")}
+      </div>
+    </div>
+  );
+}
+
 export function GroupCard({ data }: NodeProps<GroupNode>) {
   const { toggle, branchFrom } = useActions();
   const { theme, snapshots, smallChanges, last } = data;
@@ -199,6 +225,7 @@ export function GroupCard({ data }: NodeProps<GroupNode>) {
     <div className="node group-node">
       <Flow />
       <div className="node-kicker">
+        <SnapshotIcon />
         {snapshots.length} iteration{snapshots.length === 1 ? "" : "s"} · snapshot{last.number === first.number ? ` ${first.number}` : `s ${first.number}–${last.number}`}
       </div>
       <div className="group-theme">{theme}</div>
@@ -414,6 +441,7 @@ export function WireframeCard({ data }: NodeProps<WireframeNode>) {
 export const edgeTypes = { loop: LoopEdge };
 
 export const nodeTypes = {
+  contents: ContentsBox,
   history: GroupCard,
   historyHead: GroupHeadCard,
   branch: BranchCard,

@@ -33,6 +33,9 @@ export const WF_H = WF_THUMB_H + 62;
 const WF_PER_ROW = 3;
 const WF_GAP = 22;
 const BELOW_GAP = 70;
+/** The snapshot contents box: its margin around the frames, and room for its label above them. */
+const CONTENTS_PAD = 16;
+const CONTENTS_LABEL = 34;
 
 const GROUP_W = 320;
 const GROUP_H = 230;
@@ -88,7 +91,10 @@ export type WireframeNode = Node<WireframeData, "wireframe">;
 export type GroupNode = Node<GroupData, "history">;
 export type GroupHeadNode = Node<GroupData, "historyHead">;
 export type BranchNode = Node<BranchData, "branch">;
-export type WorksheetNode = PromptNode | DiscussionNode | FrameNode | DocNode | WireframesFrameNode | WireframeNode | GroupNode | GroupHeadNode | BranchNode;
+/** The box around everything a snapshot holds: its documents frame and its wireframes. */
+export type ContentsData = { number: number | null; parts: string[] };
+export type ContentsNode = Node<ContentsData, "contents">;
+export type WorksheetNode = ContentsNode | PromptNode | DiscussionNode | FrameNode | DocNode | WireframesFrameNode | WireframeNode | GroupNode | GroupHeadNode | BranchNode;
 
 /** A loop on a snapshot frame: the small changes folded into it. Its label unravels or folds them. */
 export type LoopData = { id: string; count: number; label: string; unravelled: boolean };
@@ -237,8 +243,11 @@ export function buildGraph(ws: Worksheet, running: boolean, unravelled: Readonly
     previous = branchId;
     x += BRANCH_W + GAP_X;
 
+    /** Where the prompt that leads to the next frame starts, so the frame's box takes it in. */
+    let talkStart: number | null = null;
     /** A round's prompt and discussion. */
     const talk = (round: Round, working: boolean) => {
+      talkStart = x;
       const promptId = nodeIds.prompt(round.id);
       place({ id: promptId, type: "prompt", position: { x, y: top + 40 }, data: { round }, width: PROMPT_W }, PROMPT_W, PROMPT_H);
       chain(promptId, previous === branchId ? undefined : "continues");
@@ -352,6 +361,32 @@ export function buildGraph(ws: Worksheet, running: boolean, unravelled: Readonly
           nodes.push({ id, type: "wireframe", parentId: wfsId, extent: "parent", position: p, width: WF_W, height: WF_H, data: { wireframe, roundId: shown.id, change: change(wireframe.key), documentTitle: docTitles.get(wireframe.requirementsKey) } });
         });
       }
+      const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+      const boxX = (talkStart ?? x) - CONTENTS_PAD;
+      const parts = [
+        ...(talkStart !== null ? ["prompt", "questions"] : []),
+        plural(docs.requirements.length, "requirements doc"),
+        ...(docs.architecture.length ? [plural(docs.architecture.length, "architecture doc")] : []),
+        ...(docs.wireframes.length ? [plural(docs.wireframes.length, "wireframe")] : []),
+      ];
+      const wfHeightAll = boxes.get(nodeIds.wireframes(shown.id))?.h;
+      const boxW = x + Math.max(width, wfWidth) + CONTENTS_PAD - boxX;
+      talkStart = null;
+      const boxH = CONTENTS_LABEL + height + (docs.wireframes.length && wfHeightAll ? BELOW_GAP + wfHeightAll : 0) + CONTENTS_PAD;
+      nodes.push({
+        id: `contents-${shown.id}`,
+        type: "contents",
+        position: { x: boxX, y: y - CONTENTS_LABEL },
+        data: { number: docs.snapshot?.number ?? null, parts },
+        width: boxW,
+        height: boxH,
+        style: { width: boxW, height: boxH },
+        zIndex: -2,
+        selectable: false,
+        draggable: false,
+        focusable: false,
+      });
+      bottom = Math.max(bottom, y - CONTENTS_LABEL + boxH);
       x += Math.max(width, wfWidth) + GAP_X;
       return frameId;
     };
