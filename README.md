@@ -19,7 +19,7 @@ npm run dev   # http://localhost:8795
 
 ## Project folders
 
-Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/git` by default), **Other folder…** to type any absolute path, or **New folder…** to make an empty project folder in `AUTOSPEC_ROOT`. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose.
+Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/git` by default), **Other folder…** to type any absolute path, or **New folder…** to make an empty project folder in `AUTOSPEC_ROOT`. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose. To delete a feature, use **Delete** next to it in the list and confirm. Its worksheet is removed for good; files you exported from it stay.
 
 - **Worksheets are saved in it**, one JSON file each in `.autospec/worksheets/`, meant to be committed with the repo. A file holds the whole worksheet: the chat, questions, decisions, every branch and snapshot with its documents and wireframe HTML. Opening a cloned repo shows the worksheets saved in it. Each branch has its own agent conversation, which can only be continued on the machine where it was started; elsewhere, the next round starts a new conversation from the branch's latest snapshot. Worksheets saved by an earlier autospec open with their rounds on the main branch.
 

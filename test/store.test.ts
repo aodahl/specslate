@@ -58,3 +58,19 @@ test("a new conversation gets a recap of the worksheet so far", async () => {
   assert.match(text, /Asked \(q1\): Which order\? → Newest first/);
   assert.match(text, /Decided \(agent\): Sort by name/);
 });
+
+test("deleting a worksheet removes its file and forgets it", async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), "autospec-store-")));
+  try {
+    const store = new WorksheetStore();
+    const one = await store.create("One", base, "specs/one");
+    const two = await store.create("Two", base, "specs/two");
+    await store.remove(one.id);
+    assert.deepEqual(await readdir(join(base, ".autospec", "worksheets")), [`${two.id}.json`]);
+    assert.deepEqual((await store.list(base)).map((s) => s.title), ["Two"]);
+    await assert.rejects(store.get(one.id), /No worksheet/);
+    await assert.rejects(store.remove(one.id), /No worksheet/);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

@@ -51,6 +51,7 @@ export const api = {
   list: (folder: string) => call<WorksheetSummary[]>("GET", `/api/worksheets?folder=${encodeURIComponent(folder)}`),
   create: (prompt: string, folder: string, title: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, folder, title }),
   rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
+  remove: (ws: WorksheetRef) => call<void>("DELETE", sheetPath(ws)),
   prompt: (ws: WorksheetRef, branchId: string, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt, branchId }),
   answer: (ws: WorksheetRef, branchId: string, answers: Record<string, string>, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/answers"), { answers, note, branchId }),
   retry: (ws: WorksheetRef, branchId: string) => call<WorksheetView>("POST", sheetPath(ws, "/retry"), { branchId }),

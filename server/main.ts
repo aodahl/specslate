@@ -172,6 +172,12 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     await store.update(id, (w) => void (w.title = title));
     return send(res, 200, await view(await store.get(id)));
   }
+  if (sub === "" && method === "DELETE") {
+    if (agent.isRunning(id)) throw new HttpError(409, "The agent is working on this feature. Wait for it to finish, then delete it.");
+    await store.remove(id);
+    res.writeHead(204).end();
+    return;
+  }
   if (sub === "/events" && method === "GET") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     const write = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);

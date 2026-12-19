@@ -21,6 +21,9 @@ export function Home({ folder: routeFolder }: { folder: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Without a folder in the address, start from the last one used, or the server's default.
   useEffect(() => {
@@ -46,6 +49,25 @@ export function Home({ folder: routeFolder }: { folder: string }) {
     setFolder(path);
     if (path) localStorage.setItem(LAST_FOLDER, path);
     navigate(null, path);
+  }
+
+  function askDelete(id: string | null) {
+    setConfirming(id);
+    setDeleteError(null);
+  }
+
+  async function remove(s: WorksheetSummary) {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await api.remove(s);
+      setSheets((list) => list && list.filter((x) => x.id !== s.id));
+      setConfirming(null);
+    } catch (err) {
+      setDeleteError((err as Error).message);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function start(e: FormEvent) {
@@ -90,11 +112,35 @@ export function Home({ folder: routeFolder }: { folder: string }) {
             ) : (
               <ul className="sheet-list">
                 {sheets.map((s) => (
-                  <li key={s.id}>
-                    <a href={`#/w/${s.id}?folder=${encodeURIComponent(s.folder)}`}>{s.title}</a>
-                    <span className="muted">
-                      {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} · updated {new Date(s.updatedAt).toLocaleString()}
-                    </span>
+                  <li key={s.id} className={confirming === s.id ? "confirming" : undefined}>
+                    {confirming === s.id ? (
+                      <div className="confirm-delete" role="alertdialog" aria-label={`Delete ${s.title}?`}>
+                        <p>
+                          Delete <b>{s.title}</b>? Its {s.rounds} round{s.rounds === 1 ? "" : "s"} and {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} will be gone for good. Files you exported from it stay where they are.
+                        </p>
+                        {deleteError && <p className="error">{deleteError}</p>}
+                        <div className="row">
+                          <button className="danger small" disabled={deleting} onClick={() => remove(s)} autoFocus>
+                            {deleting ? "Deleting…" : "Delete feature"}
+                          </button>
+                          <button className="secondary small" disabled={deleting} onClick={() => askDelete(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <a href={`#/w/${s.id}?folder=${encodeURIComponent(s.folder)}`}>{s.title}</a>
+                        <span className="sheet-meta">
+                          <span className="muted">
+                            {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} · updated {new Date(s.updatedAt).toLocaleString()}
+                          </span>
+                          <button className="secondary small" onClick={() => askDelete(s.id)} aria-label={`Delete ${s.title}`} title="Delete this feature">
+                            Delete
+                          </button>
+                        </span>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

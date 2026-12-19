@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { MAIN_BRANCH, type ActivityEvent, type Worksheet, type WorksheetSummary } from "../shared/model.ts";
@@ -113,6 +113,17 @@ export class WorksheetStore {
     });
     this.queues.set(id, next);
     return next;
+  }
+
+  /** Deletes a worksheet's file, after any change already under way. */
+  async remove(id: string): Promise<void> {
+    const folder = this.folders.get(id);
+    if (!isId(id) || !folder) throw new Error(`No worksheet ${id}`);
+    await (this.queues.get(id) ?? Promise.resolve()).catch(() => undefined);
+    await rm(file(folder, id), { force: true });
+    this.cache.delete(id);
+    this.folders.delete(id);
+    this.queues.delete(id);
   }
 
   /** Follows a worksheet: called with each saved version and each line of agent activity. */
