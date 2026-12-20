@@ -75,7 +75,14 @@ export interface RequirementsDoc {
   related?: RelatedDoc[];
 }
 
+export interface AdrSupersession {
+  documentKey: string;
+  adrId: string;
+  reason: string;
+}
+
 export interface Adr {
+  supersedes?: AdrSupersession[];
   /** ADR-NNN */
   id: string;
   title: string;

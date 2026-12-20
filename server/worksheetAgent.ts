@@ -93,6 +93,11 @@ const ArchitectureDocInput = z.object({
       decision: z.string(),
       context: z.string().optional(),
       consequences: z.string().optional(),
+      supersedes: z.array(z.object({
+        documentKey: Key,
+        adrId: z.string().regex(/^ADR-\d{3}$/),
+        reason: z.string().trim().min(1).describe("What changed and why this previous decision no longer fits."),
+      })).optional().describe("When reversing decisions, retain the old records and link to each here."),
     }),
   ),
   supports: z.array(Key).describe("Keys of the requirements documents in the draft whose behavior this document's decisions enable or constrain."),
@@ -135,7 +140,7 @@ The writing rules at the end say how to write each of them and how to ask the us
 # The project folder
 
 The worksheet belongs to a folder on the user's machine: ${folder}
-It may hold code, documentation, or specs exported from earlier worksheets (in folders with a ${MANIFEST} file). Read it with list_files, read_file and search_files, with paths relative to the folder. In the first round, look before asking your first questions: learn the product's terms, what exists already and the technology in use, so you don't ask what the folder answers and don't contradict it. Read selectively: READMEs, docs and existing specs first, and code only where it settles a question. The folder is read-only to you: your documents go into the worksheet through your own tools, and the user exports a snapshot when they choose.
+It may hold code, documentation, or specs exported from earlier worksheets (in folders with a .autospec.json or ${MANIFEST} file). Read it with list_files, read_file and search_files, with paths relative to the folder. In the first round, look before asking your first questions: learn the product's terms, what exists already and the technology in use, so you don't ask what the folder answers and don't contradict it. Read selectively: READMEs, docs and existing specs first, and code only where it settles a question. The folder is read-only to you: your documents go into the worksheet through your own tools, and the user publishes a snapshot when they choose.
 
 # This feature and the project's others
 

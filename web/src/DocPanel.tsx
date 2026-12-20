@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { relatedName, type ArchitectureDoc, type FeatureSummary, type RelatedDoc, type RequirementsDoc, type Term, type Worksheet } from "../../shared/model.ts";
+import { replacements, supersessions } from "../../shared/adr.ts";
 import { architectureMarkdown, requirementsMarkdown } from "../../shared/markdown.ts";
 import { architectureChanges, linksSentence, pair, requirementsChanges, type DocChange } from "../../shared/docDiff.ts";
 import { diffWords } from "../../shared/textDiff.ts";
@@ -58,7 +59,7 @@ export function DocPanel({
   if (!req && !arch) return null;
   const doc = (req ?? arch)!;
   const named = (r: RelatedDoc) => relatedName(r, features);
-  const markdown = req ? requirementsMarkdown(req, named) : architectureMarkdown(arch!, title, named);
+  const markdown = req ? requirementsMarkdown(req, named) : architectureMarkdown(arch!, title, named, source?.architecture);
   const isNew = !!base && !wasReq && !wasArch;
 
   const jump = (anchor: string) => {
@@ -106,7 +107,7 @@ export function DocPanel({
         {isNew && <p className="sg-note sg-note-new">New in this {snapshot ? "snapshot" : "draft"}: there is nothing earlier to compare it with.</p>}
         {show && <ChangeList changes={changes} since={base!.number} onJump={jump} />}
         <Showing.Provider value={show}>
-          {req ? <RequirementsView doc={req} was={wasReq} /> : <ArchitectureView doc={arch!} was={wasArch} title={title} />}
+          {req ? <RequirementsView doc={req} was={wasReq} /> : <ArchitectureView replaced={replacements(source!.architecture)} doc={arch!} was={wasArch} title={title} />}
         </Showing.Provider>
         <Related list={doc.related} name={named} />
       </div>
@@ -280,7 +281,7 @@ function RequirementsView({ doc, was }: { doc: RequirementsDoc; was?: Requiremen
   );
 }
 
-function ArchitectureView({ doc, was, title }: { doc: ArchitectureDoc; was?: ArchitectureDoc; title: (key: string) => string }) {
+function ArchitectureView({ doc, was, title, replaced }: { replaced: Map<string, string>; doc: ArchitectureDoc; was?: ArchitectureDoc; title: (key: string) => string }) {
   const show = useContext(Showing);
   const hasBase = !!was;
   const adrs = show && was ? pair(was.adrs, doc.adrs, (a) => a.id) : doc.adrs.map((a) => ({ id: a.id, after: a, before: undefined }));
@@ -306,6 +307,7 @@ function ArchitectureView({ doc, was, title }: { doc: ArchitectureDoc; was?: Arc
         const a = (p.after ?? p.before)!;
         const state = stateOf(show, p.before, p.after, hasBase);
         const both = state === "changed";
+        const successor = replaced.get(`${doc.key}/${a.id}`);
         const field = (name: "decision" | "context" | "consequences", label: string) => {
           const now = p.after?.[name] ?? "";
           const before = both ? (p.before![name] ?? "") : undefined;
@@ -320,7 +322,13 @@ function ArchitectureView({ doc, was, title }: { doc: ArchitectureDoc; was?: Arc
           <Block as="details" key={p.id} className="req" state={state} anchor={`adr:${p.id}`} open={doc.adrs.length <= 3 || !!state}>
             <summary>
               <b>{a.id}</b>: {both ? <T was={p.before!.title} now={p.after!.title} anchor={`adr:${p.id}:title`} /> : a.title}
+              {successor && <span className="muted"> · Superseded by {successor}</span>}
             </summary>
+            {(supersessions(a) || (both && supersessions(p.before))) && (
+              <p style={{ whiteSpace: "pre-line" }}><b>Supersedes </b>
+                {both ? <T was={supersessions(p.before)} now={supersessions(a)} anchor={`adr:${p.id}:supersedes`} /> : supersessions(a)}
+              </p>
+            )}
             {field("decision", "Decision")}
             {field("context", "Context")}
             {field("consequences", "Consequences")}

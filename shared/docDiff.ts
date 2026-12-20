@@ -1,3 +1,4 @@
+import { supersessions } from "./adr.ts";
 import type { Adr, ArchitectureDoc, Requirement, RequirementsDoc, Term } from "./model.ts";
 import { changesOf, diffWords } from "./textDiff.ts";
 
@@ -124,6 +125,7 @@ export function architectureChanges(before: ArchitectureDoc, after: Architecture
       continue;
     }
     text(`${anchor}:title`, `${p.id} title`, p.before.title, p.after.title, out);
+    text(`${anchor}:supersedes`, `${p.id} supersedes`, supersessions(p.before), supersessions(p.after), out);
     text(`${anchor}:decision`, `${p.id} decision`, p.before.decision, p.after.decision, out);
     text(`${anchor}:context`, `${p.id} context`, p.before.context, p.after.context, out);
     text(`${anchor}:consequences`, `${p.id} consequences`, p.before.consequences, p.after.consequences, out);

@@ -22,7 +22,8 @@ export interface WorksheetActions {
   worksheet: Worksheet;
   running: boolean;
   openDoc: (roundId: string, key: string) => void;
-  exportSnapshot: (snapshotId: string) => void;
+  prepareBuild: (snapshotId: string) => void;
+  publishSpec: (snapshotId: string) => void;
   openWireframe: (roundId: string, key: string) => void;
   /** Unravels a group or loop, or rolls it back up. */
   toggle: (id: string) => void;
@@ -126,7 +127,7 @@ const CHIP: Record<string, string> = {
 };
 
 export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
-  const { exportSnapshot, branchFrom, worksheet } = useActions();
+  const { prepareBuild, publishSpec, branchFrom, worksheet } = useActions();
   const { snapshot, isHead, docCount, branch, added, changed, removed } = data;
   if (!snapshot) {
     return (
@@ -159,24 +160,19 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
             {isHead && <span className="chip chip-latest">{branch.id === MAIN_BRANCH ? "Head" : `Head of ${branch.name}`}</span>}
           </div>
           <span className="grow" />
-          {snapshot.export && (
-            <span
-              className="export-state"
-              title={`${snapshot.export.files} files written to ${worksheet.folder}/${snapshot.export.dir} on ${new Date(snapshot.export.at).toLocaleString()}`}
-            >
-              Exported to {snapshot.export.dir}
-            </span>
-          )}
           <button className="secondary small nodrag" title="Start a new branch from this snapshot" onClick={() => branchFrom(snapshot.id)}>
             ⑂ Branch
+          </button>
+          <button className="small secondary nodrag" onClick={() => prepareBuild(snapshot.id)}>
+            Prepare build
           </button>
           {isHead && (
             <button
               className="small nodrag"
-              title={`Write these documents and wireframes as files into ${worksheet.folder}`}
-              onClick={() => exportSnapshot(snapshot.id)}
+              title={`Publish these documents and wireframes to a local Git branch in ${worksheet.folder}`}
+              onClick={() => publishSpec(snapshot.id)}
             >
-              {snapshot.export ? "Export again" : "Export"}
+              Publish spec
             </button>
           )}
         </div>

@@ -1,0 +1,410 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { gitReader, LocalBoard, revision, type BoardTicket } from "../server/autobuild.ts";
+import { Builds } from "../server/builds.ts";
+import { analyze, compileReview, scope } from "../server/buildReview.ts";
+import { WorksheetStore } from "../server/store.ts";
+import { exportSnapshot } from "../server/exporter.ts";
+import { publishSnapshot } from "../server/buildSnapshot.ts";
+import { iterate, req, sheet, wf } from "./history.ts";
+import { checkDraft } from "../server/snapshots.ts";
+import { architectureMarkdown } from "../shared/markdown.ts";
+import { architectureChanges } from "../shared/docDiff.ts";
+import type { ArchitectureDoc } from "../shared/model.ts";
+
+const first = "req/AC-LI-001.1";
+const second = "req/AC-LI-002.1";
+
+function fixture() {
+  const ws = sheet();
+  const { snapshot } = iterate(ws, "main", { requirements: [req("req", ["List", "Sort"])], architecture: [], wireframes: [] });
+  return { ws, snapshot };
+}
+
+function proposal() {
+  const make = (key: string, name: string, dependsOn: string[]) => ({
+    key, title: `Ticket ${key}`, description: "List entries by name.", owns: [name], dependsOn,
+    constraints: [] as string[], decisionIds: [] as string[], preserve: [] as string[], blockers: [] as string[],
+  });
+  return {
+    checks: [{ key: first, action: "change", evidence: "list.ts only shows active entries." }, { key: second, action: "create", evidence: "No sort control." }],
+    tickets: [make("B", second, ["A"]), make("A", first, [])],
+  };
+}
+
+async function repo(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "autospec-review-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { ws, snapshot } = fixture();
+  const folder = ws.folder = join(root, "project");
+  await mkdir(folder);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", ...args], { cwd: folder });
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.org");
+  await writeFile(join(folder, "list.ts"), "original code");
+  await writeFile(join(folder, ".env"), "original secret");
+  await mkdir(join(folder, ".autospec", "worksheets"), { recursive: true });
+  await writeFile(join(folder, ".autospec", "worksheets", "private.json"), "original chat");
+  await symlink(".env", join(folder, "link"));
+  git("add", ".");
+  git("commit", "-qm", "base");
+  await writeFile(join(folder, "list.ts"), "uncommitted");
+  return { root, ws, snapshot, git, folder };
+}
+
+function fakeBoard() {
+  const tickets: BoardTicket[] = [];
+  return {
+    tickets,
+    read: async () => ({ id: "board", tickets: structuredClone(tickets) }),
+    create: async (id: string, target: string, title: string, body: string, blocked_by: string[]) => {
+      assert.equal(id, "board");
+      const t: BoardTicket = { id: `T-${tickets.length + 1}`, source: "local", title, body, blocked_by, target_branch: target, status: "triage" };
+      tickets.push(t);
+      return t;
+    },
+  };
+}
+
+test("ADR supersession is scoped to the snapshot, requires reasons and survives export and review", () => {
+  const { ws, snapshot } = fixture();
+  const old: ArchitectureDoc = { key: "old", title: "Old", capabilitySummary: "", terminology: [], supports: ["req"],
+    adrs: [{ id: "ADR-001", title: "Old store", decision: "Use Redis." }] };
+  const link = { documentKey: "old", adrId: "ADR-001", reason: "Traffic stayed low." };
+  const next: ArchitectureDoc = { ...old, key: "new", adrs: [{ id: "ADR-001", title: "New store", decision: "Use SQL.", supersedes: [link] }] };
+  snapshot.architecture = [old, next];
+  assert.equal(checkDraft(snapshot), null);
+  assert.match(architectureMarkdown(old, undefined, undefined, snapshot.architecture), /Superseded by\*\* new\/ADR-001/);
+  assert.match(architectureMarkdown(next), /Traffic stayed low/);
+  const p = proposal();
+  p.checks.push({ key: "new/ADR-001", action: "preserve", evidence: "SQL in list.ts" });
+  const review = compileReview(scope(ws, snapshot, "main", "abc", []), p);
+  assert.match(review.tickets[0]!.body, /Traffic stayed low/);
+  assert.doesNotMatch(review.tickets[0]!.body, /Use Redis/);
+  const original = structuredClone(next);
+  link.reason = " ";
+  assert.match(checkDraft(snapshot)!, /reason/);
+  assert.ok(architectureChanges(original, next).some((c) => c.anchor.endsWith(":supersedes")));
+  link.reason = "Low usage";
+  link.documentKey = "missing";
+  assert.match(checkDraft(snapshot)!, /superseded ADR/);
+  link.documentKey = "old";
+  old.adrs[0]!.supersedes = [{ ...link, documentKey: "new" }];
+  assert.match(checkDraft(snapshot)!, /cycle/);
+});
+
+test("review accounts for removals, active decisions, preserved behavior and branch-local rationale", () => {
+  const { ws } = fixture();
+  ws.rounds[0]!.decisions.push({ id: "d", source: "agent", title: "Default", detail: "By date" });
+  ws.branches.push({ id: "alt", name: "alt", createdAt: "" });
+  const discarded = iterate(ws, "alt", { requirements: [req("rejected")], architecture: [], wireframes: [] });
+  discarded.round.decisions.push({ id: "private", source: "user", title: "Rejected", detail: "Do not share" });
+  const doc = req("req");
+  doc.requirements[0]!.criteria.push({ id: "AC-LI-001.2", text: "Use dates." });
+  const { snapshot } = iterate(ws, "main", { requirements: [doc], architecture: [], wireframes: [] });
+  const input = scope(ws, snapshot, "main", "abc", []);
+  assert.deepEqual(input.removed.map((c) => c.key), [second]);
+  const p = proposal();
+  p.checks = [{ key: first, action: "preserve", evidence: "List works." }, { key: "req/AC-LI-001.2", action: "create", evidence: "No dates." }];
+  p.tickets.splice(1);
+  Object.assign(p.tickets[0]!, { owns: ["req/AC-LI-001.2"], dependsOn: [], preserve: [first], decisionIds: ["d"] });
+  const [ticket] = compileReview(input, p).tickets;
+  assert.match(ticket!.body, /agent assumption/);
+  assert.match(ticket!.body, /Preserve\n\n- req\/AC-LI-001.1/);
+  assert.doesNotMatch(ticket!.body, /Do not share|prompt 1/);
+  p.tickets[0]!.decisionIds = ["private"];
+  assert.throws(() => compileReview(input, p), /Unknown decision/);
+});
+
+test("rejects incomplete, duplicate or cyclic proposals and conflicts with previously filed work", async () => {
+  const { ws, snapshot } = fixture();
+  const input = scope(ws, snapshot, "main", "abc", []);
+  const p = proposal();
+  assert.throws(() => compileReview(input, { ...p, checks: [] }), /Missing coverage/);
+  const board = fakeBoard();
+  await board.create("board", "main", "Other", compileReview(input, p).tickets[0]!.body, []);
+  assert.throws(() => compileReview(scope(ws, snapshot, "main", "abc", board.tickets), p), /overlaps/);
+  p.tickets[1]!.dependsOn = ["B"];
+  assert.throws(() => compileReview(input, p), /cycle/);
+  p.tickets[0]!.owns.push(first);
+  assert.throws(() => compileReview(input, p), /Duplicate ownership/);
+  snapshot.requirements[0]!.requirements[1]!.criteria[0]!.id = "AC-LI-001.1";
+  assert.throws(() => scope(ws, snapshot, "main", "abc", []), /Duplicate/);
+});
+
+test("an open ticket covers the same criterion until its behavior or architecture changes", async () => {
+  const { ws, snapshot } = fixture();
+  const board = fakeBoard();
+  const review = compileReview(scope(ws, snapshot, "main", "abc", []), proposal());
+  await board.create("board", "main", "Ticket B", review.tickets[0]!.body, []);
+  const p = proposal();
+  p.tickets.shift();
+  Object.assign(p.checks[1]!, { action: "covered", existing: "T-1" });
+  const compile = () => compileReview(scope(ws, snapshot, "main", "def", board.tickets), p);
+  assert.equal(compile().tickets.length, 1);
+  const criterion = snapshot.requirements[0]!.requirements[1]!.criteria[0]!;
+  const original = criterion.text;
+  criterion.text = "Changed";
+  assert.throws(compile, /changed since filing/);
+  criterion.text = original;
+  snapshot.architecture.push({ key: "db", supports: ["req"], title: "Data", capabilitySummary: "", terminology: [],
+    adrs: [{ id: "ADR-001", title: "Storage", decision: "Use SQL" }] });
+  p.checks.push({ key: "db/ADR-001", action: "preserve", evidence: "SQL already used." });
+  assert.throws(compile, /changed since filing/);
+});
+
+test("read-only review tools inspect only regular filtered Git blobs at the pinned revision", async (t) => {
+  const { ws, snapshot, folder } = await repo(t);
+  const commit = await revision(folder, "main");
+  await assert.rejects(revision(folder, "main~1"), /existing local/);
+  const tree = await gitReader(folder, commit);
+  assert.deepEqual(tree.list().paths, ["list.ts"]);
+  await assert.rejects(tree.read(".env"));
+  assert.match(await tree.read("list.ts"), /original code/);
+  assert.deepEqual((await tree.search("original")).lines, ["list.ts:1:original code"]);
+  const review = await analyze(scope(ws, snapshot, "main", commit, []), {
+    async run(job) {
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "review-test", version: "1" });
+      await job.ownServer.instance.connect(serverTransport);
+      await client.connect(clientTransport);
+      try {
+        const { tools } = await client.listTools();
+        assert.deepEqual(tools.map((tool) => `mcp__review__${tool.name}`).sort(), [...job.ownTools].sort());
+        assert.doesNotMatch(job.prompt, /prompt 1|original secret|uncommitted/);
+        const response = await client.callTool({ name: "read_file", arguments: { path: "list.ts" } });
+        assert.match(JSON.stringify(response), /original code/);
+        const bad = await client.callTool({ name: "propose_review", arguments: { checks: [], tickets: [] } });
+        assert.equal(bad.isError, true);
+        const good = await client.callTool({ name: "propose_review", arguments: proposal() });
+        assert.match(JSON.stringify(good), /Review accepted/);
+      } finally {
+        await client.close();
+      }
+      return { result: "", costUsd: 0, sessionId: "" };
+    },
+  }, new WorksheetStore());
+  assert.equal(review.commit, commit);
+});
+
+test("persist, recover interrupted submission, order blockers and prevent duplicates", async (t) => {
+  const { ws, snapshot, root } = await repo(t);
+  const board = fakeBoard();
+  const service = () => new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = service();
+  const review = await builds.prepare(ws, snapshot, "main");
+  assert.equal(board.tickets.length, 0);
+  const args = [ws, snapshot, "main", review.id] as const;
+  await assert.rejects(builds.submit(...args, ["B"]), /prerequisites/);
+  await assert.rejects(builds.submit(...args, ["nonexistent"]), /Unknown ticket/);
+  const original = board.create;
+  board.create = async (...args) => { await original(...args); throw new Error("interrupted"); };
+  await assert.rejects(builds.submit(...args, ["B", "A"]), /interrupted/);
+  assert.equal(board.tickets.length, 1);
+  board.create = original;
+  const fresh = service();
+  const request = fresh.submit(...args, ["B", "A"]);
+  await assert.rejects(fresh.submit(...args, ["A"]), /in progress/);
+  await request;
+  await fresh.submit(...args, ["A", "B"]);
+  assert.deepEqual(board.tickets.map((b) => [b.title, b.blocked_by]), [["Ticket A", []], ["Ticket B", ["T-1"]]]);
+  assert.equal((await builds.latest(ws, snapshot, "main"))!.tickets[0]!.filed, "T-2");
+  board.tickets.push({ ...board.tickets[0]!, id: "duplicate" });
+  await assert.rejects(fresh.submit(...args, ["A"]), /duplicate/);
+});
+
+test("refuse stale reviews when the board, snapshot, or Git target has changed", async (t) => {
+  const { ws, snapshot, root, git } = await repo(t);
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  const submit = () => builds.submit(ws, snapshot, "main", review.id, ["A"]);
+  await board.create("board", "main", "Other", "New ticket", []);
+  await assert.rejects(submit(), /Tickets on this target changed/);
+  board.tickets.pop();
+  await assert.rejects(builds.submit(ws, { ...snapshot, summary: "changed" }, "main", review.id, ["A"]), /expired/);
+  git("commit", "-qam", "revision");
+  await assert.rejects(submit(), /moved/);
+  assert.equal(board.tickets.length, 0);
+});
+
+test("external ticket sources are refused before invoking any adapter", async (t) => {
+  const { folder } = await repo(t);
+  const dir = join(folder, ".autobuild");
+  await mkdir(dir);
+  await writeFile(join(dir, "board.db"), "");
+  await writeFile(join(folder, "autobuild.toml"), 'tickets.source = "command"');
+  await assert.rejects(new LocalBoard(folder, "absent-ab").read(), /Only local/);
+});
+
+const ab = process.env.AUTOSPEC_TEST_AB;
+test("Autobuild 2.x creates only triage tickets with exact bodies and native blockers", { skip: !ab }, async (t) => {
+  const { folder, ws, snapshot, root } = await repo(t);
+  execFileSync(ab!, ["init", "--no-agent", "--json"], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } });
+  const board = new LocalBoard(folder, ab);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  assert.equal((await board.read()).tickets.length, 0);
+  const filed = await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  const tickets = (await board.read()).tickets;
+  assert.equal(tickets.length, 2);
+  assert.ok(tickets.every((t) => t.status === "triage"));
+  const dependent = tickets.find((t) => t.title === "Ticket B")!;
+  assert.deepEqual(dependent.blocked_by, [tickets.find((t) => t.title === "Ticket A")!.id]);
+  assert.equal(dependent.body, filed.tickets[0]!.body);
+});
+
+test("only submission commits a complete snapshot, with scoped links and no unrelated staged or working changes", async (t) => {
+  const { folder, root, ws, snapshot, git } = await repo(t);
+  snapshot.wireframes.push(wf("list", "req"), { ...wf("sort", "req"), covers: ["REQ-LI-002"] });
+  snapshot.architecture.push({ key: "db", title: "Storage", capabilitySummary: "Store entries", terminology: [], supports: ["req"],
+    adrs: [{ id: "ADR-001", title: "Storage", decision: "Use SQL." }] });
+  const board = fakeBoard();
+  const plan = proposal();
+  plan.checks.push({ key: "db/ADR-001", action: "preserve", evidence: "SQL already in use." });
+  const service = new Builds(async (input) => compileReview(input, plan), () => board, root);
+  git("add", "list.ts");
+  await writeFile(join(folder, "list.ts"), "working changes");
+  const before = git("status", "--porcelain").toString();
+  const review = await service.prepare(ws, snapshot, "main");
+  const dir = review.publication!.dir;
+  assert.equal(git("rev-parse", "HEAD").toString().trim(), review.commit);
+  await assert.rejects(readFile(join(folder, dir, "README.md")), /ENOENT/);
+  const original = board.create;
+  board.create = async (...args) => {
+    assert.equal(git("show", `main:${dir}/wireframes/list.html`).toString(), snapshot.wireframes[0]!.html);
+    return original(...args);
+  };
+  const submitted = await service.submit(ws, snapshot, "main", review.id, ["A"]);
+  const sha = submitted.publication!.commit!;
+  assert.equal(await revision(folder, "main"), sha);
+  assert.equal(git("rev-parse", "HEAD^").toString().trim(), review.commit);
+  assert.equal(git("status", "--porcelain").toString(), before);
+  assert.equal(git("show", ":list.ts").toString(), "uncommitted");
+  assert.equal(git("show", "HEAD:list.ts").toString(), "original code");
+  assert.equal(await readFile(join(folder, "list.ts"), "utf8"), "working changes");
+  const body = board.tickets[0]!.body;
+  for (const path of ["requirements/req.md", "architecture/db.md", "wireframes/list.html", "README.md"]) assert.ok(body.includes(dir + "/" + path));
+  assert.ok(!body.includes("wireframes/sort.html"));
+  assert.ok(!body.includes("prompt 1"));
+  const other = join(root, "agent");
+  git("worktree", "add", "--quiet", "--detach", other, "main");
+  assert.equal(await readFile(join(other, dir, "wireframes/sort.html"), "utf8"), snapshot.wireframes[1]!.html);
+  await service.submit(ws, snapshot, "main", review.id, ["B"]);
+  assert.equal(await revision(folder, "main"), sha);
+  assert.equal(snapshot.export, undefined);
+  assert.equal(await service.publish(ws, snapshot, "main", sha), sha);
+  assert.equal(await readFile(join(folder, dir, "wireframes/list.html"), "utf8"), snapshot.wireframes[0]!.html);
+  board.tickets.length = 0;
+  const refresh = await service.prepare(ws, snapshot, "main");
+  await service.submit(ws, snapshot, "main", refresh.id, ["A"]);
+  assert.equal(await revision(folder, "main"), sha, "new review reuses the same publication");
+});
+
+test("an unchecked target receives the snapshot without switching the active checkout", async (t) => {
+  const { folder, ws, root, snapshot, git } = await repo(t);
+  git("branch", "release/test");
+  const board = fakeBoard();
+  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await service.prepare(ws, snapshot, "release/test");
+  await service.submit(ws, snapshot, "release/test", review.id, ["A"]);
+  assert.equal(await revision(folder, "main"), review.commit);
+  assert.equal(git("branch", "--show-current").toString().trim(), "main");
+  assert.match(git("show", `release/test:${review.publication!.dir}/README.md`).toString(), /Snapshot 1/);
+  await assert.rejects(readFile(join(folder, review.publication!.dir, "README.md")), /ENOENT/);
+});
+
+test("refuse untracked paths, committed collisions and unsafe keys before filing", async (t) => {
+  const { folder, ws, root, snapshot, git } = await repo(t);
+  const board = fakeBoard();
+  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  let review = await service.prepare(ws, snapshot, "main");
+  const path = join(folder, review.publication!.dir);
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, "README.md"), "mine");
+  const submit = () => service.submit(ws, snapshot, "main", review.id, ["A"]);
+  await assert.rejects(submit(), /existing path|would be overwritten/);
+  assert.equal(await revision(folder, "main"), review.commit);
+  git("add", "specs");
+  git("commit", "-qm", "user files");
+  review = await service.prepare(ws, snapshot, "main");
+  await assert.rejects(submit(), /Refusing to overwrite/);
+  assert.equal(await readFile(join(path, "README.md"), "utf8"), "mine");
+  snapshot.wireframes.push(wf("../../outside", "req"));
+  await assert.rejects(service.prepare(ws, snapshot, "main"), /Invalid document/);
+  assert.equal(board.tickets.length, 0);
+});
+
+test("a restart between Git publication and recording the receipt reuses the journaled commit", async (t) => {
+  const { folder, ws, root, snapshot, git } = await repo(t);
+  const board = fakeBoard();
+  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await service.prepare(ws, snapshot, "main");
+  let pending: string | undefined;
+  const published = await publishSnapshot(ws, snapshot, review, undefined, async (sha) => { pending = sha; });
+  assert.equal(pending, published);
+  const recovered = await publishSnapshot(ws, snapshot, review, pending, async () => { assert.fail("already committed"); });
+  assert.equal(recovered, published);
+  assert.equal(await revision(folder, "main"), published);
+  assert.equal(git("rev-list", "--count", "main").toString().trim(), "2");
+});
+
+test("publishing a new design updates one folder while tickets retain the original revision", async (t) => {
+  const { folder, root, ws, snapshot, git } = await repo(t);
+  snapshot.wireframes.push(wf("list", "req"));
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const first = await builds.prepare(ws, snapshot, "main");
+  assert.equal(first.publication!.dir, "specs/t");
+  const filed = await builds.submit(ws, snapshot, "main", first.id, ["A"]);
+  const sha = filed.publication!.commit!;
+  const ticket = board.tickets[0]!;
+  assert.ok(ticket.body.includes(`Autospec-Spec-Commit: ${sha}`));
+  assert.ok(ticket.body.includes(`git show ${sha}:<path>`));
+  assert.ok(ticket.body.includes("specs/t/wireframes/list.html"));
+  assert.deepEqual((await builds.status(ws, snapshot, "main")).filed, [ticket.id]);
+  await writeFile(join(folder, "specs/t/notes.md"), "local notes");
+  git("add", "specs/t/notes.md");
+  git("commit", "-qm", "notes");
+  const other = { ...snapshot, id: "another-snapshot", number: 2, wireframes: [] };
+  const manual = new Builds(async () => assert.fail(), () => assert.fail(), root);
+  await assert.rejects(manual.publish(ws, other, "main", sha), /moved/);
+  const head = await manual.publish(ws, other, "main", await revision(folder, "main"));
+  assert.equal(await manual.publish(ws, other, "main", head), head);
+  const readme = git("show", "HEAD:specs/t/README.md").toString();
+  assert.match(readme, /Snapshot 2/);
+  assert.match(readme, /Unverified/);
+  assert.equal(git("show", "HEAD:specs/t/notes.md").toString(), "local notes");
+  assert.doesNotMatch(git("ls-tree", "-r", "--name-only", "HEAD").toString(), /snapshots\/|list.html/);
+  assert.equal(git("show", `${sha}:specs/t/wireframes/list.html`).toString(), snapshot.wireframes[0]!.html);
+  assert.equal(JSON.parse(git("show", "HEAD:specs/t/.autospec.json").toString()).snapshotId, other.id);
+  assert.equal((await builds.status(ws, snapshot, "main")).snapshot?.number, 2);
+});
+
+test("adopt an unchanged manual export and protect edited files and other worksheets", async (t) => {
+  const { folder, root, ws, snapshot, git } = await repo(t);
+  const builds = new Builds(async () => assert.fail(), () => assert.fail(), root);
+  await exportSnapshot(ws, snapshot, ws.exportDir);
+  git("add", "specs");
+  git("commit", "-qm", "manual export");
+  const status = await builds.status(ws, snapshot, "main");
+  assert.equal(status.snapshot?.legacy, true);
+  const head = await builds.publish(ws, snapshot, "main", status.commit);
+  await assert.rejects(readFile(join(folder, ws.exportDir, ".autospec-export.json")), /ENOENT/);
+  await assert.rejects(builds.publish({ ...ws, id: "someone-else" }, snapshot, "main", head), /Refusing to overwrite/);
+  await writeFile(join(folder, "specs/t/README.md"), "my edit");
+  const next = { ...snapshot, id: "next", number: 2 };
+  await assert.rejects(builds.publish(ws, next, "main", head), /overwritten/);
+  git("add", "specs");
+  git("commit", "-qm", "edit published file");
+  await assert.rejects(builds.publish(ws, next, "main", await revision(folder, "main")), /Refusing to overwrite/);
+  assert.equal(await readFile(join(folder, "specs/t/README.md"), "utf8"), "my edit");
+});

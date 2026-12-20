@@ -1,3 +1,4 @@
+import { replacements, supersessions } from "./adr.ts";
 import type { ArchitectureDoc, RelatedDoc, RequirementsDoc, Term } from "./model.ts";
 
 /** Documents as Markdown, for copying and exporting. */
@@ -39,12 +40,15 @@ export function requirementsMarkdown(doc: RequirementsDoc, related: RelatedRef =
  */
 export type DocRef = (key: string) => string;
 
-export function architectureMarkdown(doc: ArchitectureDoc, ref: DocRef = (k) => k, related: RelatedRef = plainRelated): string {
+export function architectureMarkdown(doc: ArchitectureDoc, ref: DocRef = (k) => k, related: RelatedRef = plainRelated, docs = [doc]): string {
+  const replaced = replacements(docs);
   const adrs = doc.adrs
     .map((a) =>
       [
         `### ${a.id}: ${a.title}`,
         "",
+        ...(replaced.has(`${doc.key}/${a.id}`) ? [`**Superseded by** ${replaced.get(`${doc.key}/${a.id}`)}`, ""] : []),
+        ...(a.supersedes?.length ? [`**Supersedes** ${supersessions(a).replaceAll("\n", "  \n")}`, ""] : []),
         `**Decision:** ${a.decision}`,
         ...(a.context ? ["", `**Context:** ${a.context}`] : []),
         ...(a.consequences ? ["", `**Consequences:** ${a.consequences}`] : []),

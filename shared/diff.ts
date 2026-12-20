@@ -30,7 +30,7 @@ export function compare(base: Contents | undefined, now: Contents): { changes: R
 /** The IDs inside a document or wireframe that give it its shape: requirements, criteria, ADRs, what a wireframe covers. */
 function shape(item: Item): string[] {
   if ("requirements" in item) return item.requirements.flatMap((r) => [r.id, ...r.criteria.map((c) => c.id)]);
-  if ("adrs" in item) return [...item.adrs.map((a) => a.id), ...item.supports.map((k) => `supports ${k}`), ...(item.parent ? [`parent ${item.parent}`] : [])];
+  if ("adrs" in item) return [...item.adrs.flatMap((a) => [a.id, ...(a.supersedes ?? []).map((s) => `${a.id} supersedes ${s.documentKey}/${s.adrId}`)]), ...item.supports.map((k) => `supports ${k}`), ...(item.parent ? [`parent ${item.parent}`] : [])];
   return [`depicts ${item.requirementsKey}`, ...item.covers];
 }
 

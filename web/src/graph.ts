@@ -24,6 +24,7 @@ const GAP_X = 110;
 const DOC_GAP = 18;
 const FRAME_PAD = 22;
 const FRAME_HEADER = 84;
+const FRAME_MIN_WIDTH = 544; // Room for the snapshot label, branch, build and export actions.
 const DOCS_PER_COLUMN = 4;
 const COLUMN_GAP = 70;
 /** Wireframe cards show the wireframe at a quarter of its 1280x800 design size. */
@@ -273,7 +274,7 @@ export function buildGraph(ws: Worksheet, running: boolean, unravelled: Readonly
       const reqCols = columns(docs.requirements.length);
       const archCols = docs.architecture.length ? columns(docs.architecture.length) : 0;
       const rows = Math.max(1, Math.min(DOCS_PER_COLUMN, Math.max(docs.requirements.length, docs.architecture.length)));
-      const width = Math.max(FRAME_PAD * 2 + reqCols * DOC_W + (reqCols - 1) * DOC_GAP + (archCols ? COLUMN_GAP + archCols * DOC_W + (archCols - 1) * DOC_GAP : 0), DOC_W + FRAME_PAD * 2);
+      const width = Math.max(FRAME_PAD * 2 + reqCols * DOC_W + (reqCols - 1) * DOC_GAP + (archCols ? COLUMN_GAP + archCols * DOC_W + (archCols - 1) * DOC_GAP : 0), FRAME_MIN_WIDTH);
       const height = FRAME_HEADER + FRAME_PAD + rows * DOC_H + (rows - 1) * DOC_GAP;
       // Folded small changes count as part of the iteration: compare with what came before it.
       const diff = docs.snapshot ? (folded.length ? compare(before, docs.snapshot) : { changes: docs.snapshot.changes, removed: docs.snapshot.removed }) : null;

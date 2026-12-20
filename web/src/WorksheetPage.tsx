@@ -1,3 +1,4 @@
+import { ThemeSelector } from "./ThemeSelector.tsx";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type NodeMouseHandler } from "@xyflow/react";
 import { MAIN_BRANCH, RoundStatus, branchOf, branchRound, type Worksheet } from "../../shared/model.ts";
@@ -5,6 +6,7 @@ import { branchExportDir } from "../../shared/slug.ts";
 import { api, useWorksheet } from "./api.ts";
 import { buildGraph, type WorksheetNode } from "./graph.ts";
 import { edgeTypes, nodeTypes, WorksheetContext, type WorksheetActions } from "./nodes.tsx";
+import { BuildDialog } from "./BuildDialog.tsx";
 import { ChatPanel } from "./ChatPanel.tsx";
 import { DocPanel, type OpenDoc } from "./DocPanel.tsx";
 import { useShowChanges } from "./changes.ts";
@@ -14,6 +16,7 @@ import { baseName } from "./Home.tsx";
 
 export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
   const { view, activity, error } = useWorksheet({ id, folder });
+  const [build, setBuild] = useState<{ snapshotId: string; publishOnly: boolean } | null>(null);
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [openWireframe, setOpenWireframe] = useState<OpenWireframe | null>(null);
   const closeWireframe = useCallback(() => setOpenWireframe(null), []);
@@ -83,13 +86,14 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
         worksheet: view.worksheet,
         running: view.running,
         openDoc: (roundId, key) => setOpenDoc({ roundId, key }),
-        exportSnapshot,
+        prepareBuild: (snapshotId: string) => setBuild({ snapshotId, publishOnly: false }),
+        publishSpec: (snapshotId: string) => setBuild({ snapshotId, publishOnly: true }),
         openWireframe: (roundId, key) => setOpenWireframe({ roundId, key }),
         toggle,
         branchFrom,
         selectBranch: setBranch,
       },
-    [view, exportSnapshot, toggle, branchFrom],
+    [view, toggle, branchFrom],
   );
 
   if (!view || !actions || !ws) {
@@ -108,6 +112,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           </span>
           <span className="grow" />
           {view.running && <span className="status-working">Agent working…</span>}
+          <ThemeSelector />
           <button className="secondary small narrow-only chat-toggle" onClick={() => setShowChat((v) => !v)} aria-pressed={showChat}>
             {showChat ? "Worksheet" : "Chat"}
             {needsYou && !showChat && <span className="badge-dot" aria-label="needs your reply" />}
@@ -134,6 +139,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           )}
           <ChatPanel worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
         </div>
+        {build && <BuildDialog ws={ws} {...build} onExport={() => { exportSnapshot(build.snapshotId); setBuild(null); }} onClose={() => setBuild(null)} />}
         {openWireframe && (
           <WireframeViewer
             worksheet={ws}
@@ -247,13 +253,13 @@ const NARROW = "(max-width: 760px), (max-height: 500px)";
 
 function miniMapColor(n: WorksheetNode): string {
   if (n.type === "contents") return "transparent";
-  if (n.type === "prompt") return "#e8dcc4";
-  if (n.type === "discussion") return "#f5ecd0";
-  if (n.type === "frame" || n.type === "wireframes") return "#eef0f4";
-  if (n.type === "wireframe") return "#f3d9c9";
-  if (n.type === "history" || n.type === "historyHead") return "#dfe3ec";
-  if (n.type === "branch") return "#c9d3f5";
-  return n.data.kind === "requirements" ? "#d9d2f5" : "#c7ecf2";
+  if (n.type === "prompt") return "light-dark(#e8dcc4, #92764e)";
+  if (n.type === "discussion") return "light-dark(#f5ecd0, #97813a)";
+  if (n.type === "frame" || n.type === "wireframes") return "light-dark(#eef0f4, #303949)";
+  if (n.type === "wireframe") return "light-dark(#f3d9c9, #9f7056)";
+  if (n.type === "history" || n.type === "historyHead") return "light-dark(#dfe3ec, #556176)";
+  if (n.type === "branch") return "light-dark(#c9d3f5, #6a83cb)";
+  return n.data.kind === "requirements" ? "light-dark(#d9d2f5, #897dc6)" : "light-dark(#c7ecf2, #498592)";
 }
 
 function useActionsFromContext(): WorksheetActions {

@@ -18,7 +18,7 @@ Define the technical terms the ADRs use, once. Use the same terms as the require
 
 ## ADRs
 
-- One decision per ADR, numbered ADR-001, ADR-002, and so on within the document. Never renumber. To reverse a decision, add a new ADR and say in the old one's consequences which ADR supersedes it.
+- One decision per ADR, numbered ADR-001, ADR-002, and so on within the document. Never renumber. To reverse a decision, keep the old ADR intact and add a new one. In the new ADR's supersedes list, give each replaced ADR’s documentKey, adrId and reason. Explain what changed and why each previous decision no longer fits. Ask if the reason is unknown. Preserve these links on subsequent edits.
 - **Decision**: what was decided, in one or two sentences, stated as a fact ("Recipes are stored in PostgreSQL.").
 - **Context**: the forces behind it: the requirements it serves, constraints, the user's decisions, and what the project folder already uses.
 - **Consequences**: what follows, good and bad: what becomes easy, what becomes hard, and what it rules out.

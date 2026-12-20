@@ -1,3 +1,4 @@
+import { checkAdrs } from "../shared/adr.ts";
 import { randomUUID } from "node:crypto";
 import type { Snapshot } from "../shared/model.ts";
 import { compare, type Contents } from "../shared/diff.ts";
@@ -40,6 +41,8 @@ export function checkDraft(draft: Draft): string | null {
     if (keys.has(d.key)) problems.push(`Two documents or wireframes share the key "${d.key}".`);
     keys.add(d.key);
   }
+  const problem = checkAdrs(draft.architecture);
+  if (problem) problems.push(problem);
   const reqKeys = new Set(draft.requirements.map((r) => r.key));
   const archKeys = new Set(draft.architecture.map((a) => a.key));
   for (const doc of draft.architecture) {

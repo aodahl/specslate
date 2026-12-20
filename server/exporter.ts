@@ -50,7 +50,7 @@ export function checkExportDir(dir: string): string {
 }
 
 /** The files of a snapshot's export, by path relative to the export folder. */
-export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSummary[] = [], exportDir = ws.exportDir): Map<string, string> {
+export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSummary[] = [], exportDir = ws.exportDir, snapshotDate?: string): Map<string, string> {
   const files = new Map<string, string>();
   const docPath = new Map<string, string>([
     ...snap.requirements.map((d) => [d.key, `requirements/${d.key}.md`] as const),
@@ -70,7 +70,7 @@ export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSumm
   };
 
   for (const d of snap.requirements) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${requirementsMarkdown(d, related(docPath.get(d.key)!))}`);
-  for (const d of snap.architecture) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${architectureMarkdown(d, link, related(docPath.get(d.key)!))}`);
+  for (const d of snap.architecture) files.set(docPath.get(d.key)!, `# ${d.title}\n\n${architectureMarkdown(d, link, related(docPath.get(d.key)!), snap.architecture)}`);
   for (const w of snap.wireframes) files.set(`wireframes/${w.key}.html`, w.html);
 
   const docTitle = new Map(snap.requirements.map((d) => [d.key, d.title]));
@@ -80,7 +80,15 @@ export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSumm
     [
       `# ${ws.title}`,
       "",
-      `Snapshot ${snap.number}, exported from autospec on ${new Date().toISOString().slice(0, 10)}.`,
+      snapshotDate
+        ? [
+            `**Published specification · Snapshot ${snap.number}**`, "",
+            "**Implementation status · Unverified**", "",
+            "These files describe intended behavior. Publishing does not confirm that tickets were filed or that the code implements this snapshot.",
+            "Check Autobuild for ticket progress. For older tickets, read the files at the Git commit pinned in the ticket.", "",
+            `Autospec branch ${snap.branchId} · captured ${snapshotDate} · ${snap.id}`,
+          ].join("\n")
+        : `Snapshot ${snap.number}, exported from autospec on ${new Date().toISOString().slice(0, 10)}.`,
       "",
       snap.summary,
       "",
@@ -120,7 +128,9 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
   if (previous && previous.worksheetId !== ws.id) {
     throw new Error(`${dir} holds an export of another worksheet. Choose another folder.`);
   }
-  if (!previous && (await readdir(realTarget)).length > 0) {
+  // An automatic build archive can predate the first manual export. Leave it intact.
+  const entries = await readdir(realTarget);
+  if (!previous && entries.length && !(entries.length === 1 && entries[0] === "snapshots" && await hasBuildArchive(realTarget, ws.id))) {
     throw new Error(`${dir} already holds files autospec didn't write. Choose an empty or new folder.`);
   }
 
@@ -165,4 +175,21 @@ async function rmdirIfEmpty(dir: string, stop: string): Promise<void> {
     if ((await readdir(d).catch(() => ["?"])).length > 0) return;
     await rmdir(d).catch(() => undefined);
   }
+}
+
+export const BUILD_MANIFEST = ".autospec-snapshot.json";
+
+async function hasBuildArchive(parent: string, worksheetId: string): Promise<boolean> {
+  const dir = join(parent, "snapshots");
+  if (await realpath(dir).catch(() => "") !== dir) return false;
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  if (!entries.length) return false;
+  for (const entry of entries) {
+    if (!entry.isDirectory()) return false;
+    const manifest = join(dir, entry.name, BUILD_MANIFEST);
+    if (await realpath(manifest).catch(() => "") !== manifest) return false;
+    const data = await readFile(manifest, "utf8").then(JSON.parse).catch(() => null);
+    if (data?.worksheetId !== worksheetId || data.tool !== "autospec") return false;
+  }
+  return true;
 }

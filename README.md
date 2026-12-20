@@ -17,6 +17,8 @@ npm install
 npm run dev   # http://localhost:8795
 ```
 
+Choose **System**, **Light** or **Dark** in either page header. Autospec remembers the choice in this browser. System follows the device setting. Wireframes retain their own design.
+
 ## Project folders
 
 Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/git` by default), **Other folder…** to type any absolute path, or **New folder…** to make an empty project folder in `AUTOSPEC_ROOT`. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose. To delete a feature, use **Delete** next to it in the list and confirm. Its worksheet is removed for good; files you exported from it stay.
@@ -25,7 +27,7 @@ Each worksheet belongs to a folder on your machine, usually a repository. The st
 
 - **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through autospec's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). The agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
 - **It can bring its own writing rules** (see below).
-- **Snapshots export into it**, but only when you click **Export**.
+- **Publish spec** and filing Autobuild tickets share one specification folder per feature on the selected local Git branch.
 
 ## Features
 
@@ -46,9 +48,9 @@ The agent follows four Markdown files in [`rules/`](rules/):
 
 A project folder can replace any of them with a file of the same name in `.autospec/rules/`, for example `<folder>/.autospec/rules/requirements.md`. Rules are read again at every agent step, so an edit applies from the next step. The ID formats (`REQ-<ACRONYM>-NNN`, `AC-<ACRONYM>-NNN.N`, `ADR-NNN`) and the wireframe sandbox limits are fixed by the app's tools and can't be changed by rules.
 
-## Exporting
+## Publishing a specification
 
-**Export** on a branch's latest snapshot writes it as files into a folder inside the worksheet's folder, `specs/<feature-name>` for the main branch and `specs/<feature-name>--<branch-name>` for another, unless you choose another folder when you export:
+Choose **Publish spec** at the head of a design branch and select a local Git branch. Check which snapshot is published there and confirm the local commit. This works without Autobuild. The folder holds the latest publication on that Git branch.
 
 ```
 specs/meal-planner/
@@ -56,10 +58,33 @@ specs/meal-planner/
   requirements/<key>.md
   architecture/<key>.md      links to the requirements it supports
   wireframes/<key>.html      opens in a browser
-  .autospec-export.json      which worksheet wrote which files
+  .autospec.json             worksheet, snapshot identity and Git blob IDs
 ```
 
-Exporting again overwrites those files and deletes the ones the snapshot no longer has. Autospec only deletes files it wrote itself, and it won't export into a folder that already holds other files, or another worksheet's export.
+Publishing replaces generated files and removes obsolete ones. Unrelated files stay in place. Conflicting edits or another worksheet’s manifest stop the operation. Git retains prior publications. The README identifies the intended snapshot and shows implementation as unverified. The dialog also shows the latest design and locally recorded ticket IDs for the published snapshot. Ticket progress is available in Autobuild.
+
+If there is no local Git branch, **Export files without Git** still writes a standalone copy.
+
+## Preparing an Autobuild handoff
+
+Choose **Prepare build** on a completed snapshot. You can use an earlier snapshot by unravelling its group. No manual export is required.
+
+1. Open the root of a Git repository with a commit and a [local Autobuild 2.x board](https://www.autobuild.run/docs/getting-started/). Initialize the board with `ab init` in that repository if needed. Make the trusted `ab` executable available on the Autospec server's PATH, or point `AUTOSPEC_AB` at its absolute path, such as the project's `node_modules/.bin/ab`. Autospec never starts the Autobuild supervisor.
+2. Choose a local Git branch and click **Review changes**. This uses a separate Claude session. It reads the selected commit, criteria, active architecture decisions, wireframe context, linked documents, decisions from the snapshot's ancestry and board tickets on that target. Uncommitted changes and raw chat are excluded. Review relies on code inspection. It does not run the project's tests.
+3. Check coverage, open questions and proposed ticket bodies. Existing work can be preserved or linked to a ticket. If a criterion or its architecture changed while an earlier ticket is open, reconcile it in Autobuild before requesting another review. Removed requirements are flagged for discussion. To specify a removal, describe the expected new behavior in a follow-up round.
+4. Select tickets and click **Commit snapshot and file in triage**. Autospec commits the snapshot locally before creating tickets. Selecting a dependent also selects its prerequisites. Autospec files them first and sets Autobuild blockers. Tickets stay in triage until you mark them ready in Autobuild. Only local ticket sources are supported.
+
+Each ticket includes the relevant paths under `specs/<feature>/` and the full specification commit. Retrieve an earlier file with `git show <commit>:specs/<feature>/README.md`. The original code review commit is recorded separately. No raw chat or unrelated edits enter the publication commit. Autospec never pushes. A branch checked out in another worktree must be released there first.
+
+Preparing a review alone leaves Git untouched. Reusing a snapshot with identical files needs no extra commit. If filing fails after the commit, the snapshot stays on the branch and you can retry. Reviews prepared before commit pinning need a refresh before filing more tickets. Existing tickets stay unchanged.
+
+Reopen the same snapshot and Git target to see the saved review and filed IDs. If filing was interrupted, select the remaining tickets again. Autospec checks the ticket references before retrying. If the commit or board changed, refresh the review. Reviews and receipts are local to this machine in `~/.autospec/builds/` and are separate from worksheet exports. Deleting a worksheet leaves the local reviews and board tickets intact.
+
+### Architecture changes
+
+A replacement ADR records the previous document key and ADR ID and explains why that choice no longer fits. Each link needs its own reason. Autospec derives the previous record's superseded status for that snapshot. Older worksheets with explanations in prose still open. Only structured links automatically retire a decision from build reviews.
+
+For design details and the proposed follow-up workflow, see [Autobuild integration](docs/autobuild.md).
 
 ## History and branches
 
@@ -94,8 +119,11 @@ Every document and wireframe can show what changed since the snapshot before it.
 | --- | --- | --- |
 | `AUTOSPEC_ROOT` | `~/git` | The folder whose subfolders the start page offers |
 | `AUTOSPEC_FOLDER` | none | The folder selected by default for new worksheets |
+| `AUTOSPEC_AB` | `ab` | Path to a trusted Autobuild 2.x CLI for local ticket handoffs |
 | `AUTOSPEC_MODEL` | `claude-opus-5-5` | Agent model |
 | `AUTOSPEC_EFFORT` | `medium` | Agent effort |
 | `PORT` | `8795` | |
 
 `npm test` runs the tests and `npm run typecheck` checks types. `npm run build` then `npm start` serves the built page instead of Vite's dev server.
+
+Set `AUTOSPEC_TEST_AB` to an absolute path to an Autobuild 2.x CLI to include the optional integration test in `npm test`. It uses a temporary repository and local board.

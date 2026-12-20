@@ -1,3 +1,4 @@
+import type { BuildReview } from "../../shared/build.ts";
 import { useEffect, useState } from "react";
 import type { ActivityEvent, FeatureSummary, Worksheet, WorksheetSummary } from "../../shared/model.ts";
 
@@ -57,6 +58,19 @@ export const api = {
   retry: (ws: WorksheetRef, branchId: string) => call<WorksheetView>("POST", sheetPath(ws, "/retry"), { branchId }),
   createBranch: (ws: WorksheetRef, name: string, fromSnapshotId: string) => call<WorksheetView & { branchId: string }>("POST", sheetPath(ws, "/branches"), { name, fromSnapshotId }),
   merge: (ws: WorksheetRef, targetBranchId: string, sourceBranchId: string, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/merges"), { targetBranchId, sourceBranchId, note }),
+  buildTargets: (ws: WorksheetRef, snapshotId: string) =>
+    call<{ branches: string[]; current: string }>("POST", sheetPath(ws, "/builds"), { action: "targets", snapshotId }),
+  publicationStatus: (ws: WorksheetRef, snapshotId: string, target: string) =>
+    call<{ dir: string; commit: string; snapshot: { number: number; id: string; legacy: boolean } | null; filed: string[] }>(
+      "POST", sheetPath(ws, "/builds"), { action: "status", snapshotId, target }),
+  publish: (ws: WorksheetRef, snapshotId: string, target: string, commit: string) =>
+    call<string>("POST", sheetPath(ws, "/builds"), { action: "publish", snapshotId, target, commit }),
+  lastReview: (ws: WorksheetRef, snapshotId: string, target: string) =>
+    call<BuildReview | null>("POST", sheetPath(ws, "/builds"), { action: "latest", snapshotId, target }),
+  prepareBuild: (ws: WorksheetRef, snapshotId: string, target: string) =>
+    call<BuildReview>("POST", sheetPath(ws, "/builds"), { action: "prepare", snapshotId, target }),
+  submitBuild: (ws: WorksheetRef, review: BuildReview, selected: string[]) =>
+    call<BuildReview>("POST", sheetPath(ws, "/builds"), { action: "submit", snapshotId: review.snapshotId, target: review.target, reviewId: review.id, selected }),
   exportSnapshot: (ws: WorksheetRef, snapshotId: string, dir: string) => call<WorksheetView>("POST", sheetPath(ws, "/export"), { snapshotId, dir }),
 };
 

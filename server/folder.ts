@@ -12,6 +12,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 /** Folders the agent doesn't see: version control, dependencies, build output and caches. */
 export const SKIPPED_DIRS = new Set([
   ".git",
+  ".autobuild",
   ".hg",
   ".svn",
   "node_modules",

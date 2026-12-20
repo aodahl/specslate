@@ -1,3 +1,4 @@
+import { ThemeSelector } from "./ThemeSelector.tsx";
 import { useEffect, useState, type FormEvent } from "react";
 import type { WorksheetSummary } from "../../shared/model.ts";
 import { api, type FolderChoice } from "./api.ts";
@@ -86,7 +87,7 @@ export function Home({ folder: routeFolder }: { folder: string }) {
   return (
     <div className="home">
       <header className="home-header">
-        <h1>Autospec</h1>
+        <div className="row"><h1 className="grow">Autospec</h1><ThemeSelector /></div>
         <p>Describe a feature or a whole product. The agent reads your project folder, asks what it needs to know, then writes requirements, architecture decisions and wireframes, and draws each step on a worksheet.</p>
       </header>
 
@@ -116,7 +117,7 @@ export function Home({ folder: routeFolder }: { folder: string }) {
                     {confirming === s.id ? (
                       <div className="confirm-delete" role="alertdialog" aria-label={`Delete ${s.title}?`}>
                         <p>
-                          Delete <b>{s.title}</b>? Its {s.rounds} round{s.rounds === 1 ? "" : "s"} and {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} will be gone for good. Files you exported from it stay where they are.
+                          Delete <b>{s.title}</b>? Its {s.rounds} round{s.rounds === 1 ? "" : "s"} and {s.snapshots} snapshot{s.snapshots === 1 ? "" : "s"} will be gone for good. Files you published or exported stay where they are.
                         </p>
                         {deleteError && <p className="error">{deleteError}</p>}
                         <div className="row">
@@ -161,7 +162,7 @@ export function Home({ folder: routeFolder }: { folder: string }) {
                   placeholder="Feature name, e.g. Shared shopping list"
                   onChange={(e) => setName(e.target.value)}
                 />
-                {name.trim() && <span className="muted small-text">Exports to specs/{slug(name)}</span>}
+                {name.trim() && <span className="muted small-text">Publishes to specs/{slug(name)}</span>}
               </div>
               <label htmlFor="prompt">What should it do?</label>
               <textarea

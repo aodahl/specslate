@@ -4,6 +4,9 @@ import { homedir, hostname } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAIN_BRANCH, type Worksheet } from "../shared/model.ts";
+import { targets } from "./autobuild.ts";
+import { Builds } from "./builds.ts";
+import { analyze } from "./buildReview.ts";
 import { newBranch } from "./branches.ts";
 import { branchExportDir } from "../shared/slug.ts";
 import { AgentRunner, type Effort } from "./agentRunner.ts";
@@ -36,6 +39,7 @@ const runner = new AgentRunner({
   // Sessions are kept per working directory: keep it fixed, so they resume wherever the server was started from.
   cwd: root,
 });
+const builds = new Builds((input) => analyze(input, runner, store), undefined, undefined, (ws) => otherFeatures(store, ws));
 const agent = new WorksheetAgent(store, runner, join(root, "rules"), `${hostname()}:${root}`);
 
 /**
@@ -245,6 +249,30 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const source = str(b.sourceBranchId, "The branch to merge", 100);
     await act(() => agent.merge(id, target, source, b.note ?? ""));
     return send(res, 202, await view(await store.get(id)));
+  }
+  if (sub === "/builds" && method === "POST") {
+    if (req.headers["content-type"]?.split(";")[0] !== "application/json" || req.headers["sec-fetch-site"] === "cross-site")
+      throw new HttpError(403, "Build requests must come from Autospec.");
+    const b = await body<{ action?: string; snapshotId?: string; target?: string; commit?: string; reviewId?: string; selected?: string[] }>(req);
+    const snap = ws.snapshots.find((s) => s.id === b.snapshotId);
+    if (!snap) throw new HttpError(404, "No such snapshot.");
+    try {
+      if (b.action === "targets") return send(res, 200, await targets(ws.folder));
+      const target = str(b.target, "A target branch", 1024);
+      if (b.action === "status") return send(res, 200, await builds.status(ws, snap, target));
+      if (b.action === "publish") {
+        if (!ws.branches.some((branch) => branch.headSnapshotId === snap.id)) throw new HttpError(409, "Publish the latest snapshot on this design branch.");
+        return send(res, 200, await builds.publish(ws, snap, target, str(b.commit, "A Git commit")));
+      }
+      if (b.action === "latest") return send(res, 200, await builds.latest(ws, snap, target));
+      if (b.action === "prepare") return send(res, 200, await builds.prepare(ws, snap, target));
+      if (b.action === "submit" && Array.isArray(b.selected) && b.selected.every((k) => typeof k === "string"))
+        return send(res, 200, await builds.submit(ws, snap, target, str(b.reviewId, "A review ID"), b.selected));
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(409, (err as Error).message);
+    }
+    throw new HttpError(400, "Invalid build request.");
   }
   if (sub === "/export" && method === "POST") {
     const b = await body<{ snapshotId?: string; dir?: string }>(req);
