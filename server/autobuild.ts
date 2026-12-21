@@ -82,7 +82,7 @@ export async function gitReader(folder: string, commit: string) {
 const ticket = z.object({
   id: z.string().min(1), title: z.string(), body: z.string(), source: z.literal("local"),
   target_branch: z.string(), status: z.enum(["triage", "icebox", "ready", "in_progress", "done", "closed"]),
-  blocked_by: z.array(z.string()),
+  blocked_by: z.array(z.string()), unresolved_blockers: z.array(z.string()).optional(),
 });
 export type BoardTicket = z.infer<typeof ticket>;
 
@@ -132,6 +132,24 @@ export class LocalBoard {
     return { id, tickets };
   }
 
+  async builds(boardId: string, target: string, ids: Set<string>): Promise<BoardBuild[]> {
+    if (!ids.size) return [];
+    if (await this.check() !== boardId) throw new Error("The local Autobuild board changed.");
+    const run = async (...args: string[]) => JSON.parse(await command(this.folder, this.binary, ["--json", "build", ...args]));
+    const rows = z.array(buildRow).parse(await run("list", "--all"));
+    const result: BoardBuild[] = [];
+    for (const row of rows) {
+      if (row.target_branch !== target || !ids.has(row.ticket_id)) continue;
+      if (!row.verify_receipt_id) { result.push(row); continue; }
+      const { build, latest_receipt } = buildDetails.parse(await run("show", row.slug));
+      if (build.id !== row.id || build.ticket_id !== row.ticket_id || build.target_branch !== target ||
+          (latest_receipt && (latest_receipt.build_id !== build.id || latest_receipt.id !== build.verify_receipt_id)))
+        throw new Error("Autobuild returned inconsistent build details. Refresh progress.");
+      result.push({ ...build, receipt: latest_receipt ?? undefined });
+    }
+    return result;
+  }
+
   async create(boardId: string, target: string, title: string, body: string, blockers: string[]) {
     if (await this.check() !== boardId) throw new Error("The local board changed. Prepare a new review.");
     const result = ticket.parse(await this.run([
@@ -143,3 +161,22 @@ export class LocalBoard {
     return result;
   }
 }
+
+const sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const buildRow = z.object({
+  id: z.string(), slug: z.string().min(1).refine((s) => !s.startsWith("-")), ticket_id: z.string(), target_branch: z.string(),
+  status: z.string(), stage: z.string(), summary: z.string().nullish().transform((s) => s ?? ""),
+  blocked_reason: z.string().nullable(), created_at: z.string(), pr_url: z.string().nullable(),
+  head_sha: sha.nullable(), merge_approved_sha: sha.nullable(), verify_sha: sha.nullable(),
+  verify_status: z.string(), verify_receipt_id: z.string().nullable(),
+});
+const buildDetails = z.object({
+  build: buildRow,
+  latest_receipt: z.object({
+    id: z.string(), build_id: z.string(), commit_sha: sha, tree_sha: sha,
+    clean: z.boolean(), passed: z.boolean(), created_at: z.string(),
+    commands: z.array(z.object({ cmd: z.string(), exit_code: z.number().nullable(), duration_ms: z.number() })),
+  }).nullable(),
+});
+
+export type BoardBuild = z.infer<typeof buildRow> & { receipt?: NonNullable<z.infer<typeof buildDetails>["latest_receipt"]> };

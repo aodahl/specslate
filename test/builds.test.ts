@@ -408,3 +408,112 @@ test("adopt an unchanged manual export and protect edited files and other worksh
   await assert.rejects(builds.publish(ws, next, "main", await revision(folder, "main")), /Refusing to overwrite/);
   assert.equal(await readFile(join(folder, "specs/t/README.md"), "utf8"), "my edit");
 });
+
+test("progress follows local filings through archived reviews and design changes", async (t) => {
+  const { ws, snapshot, root, git } = await repo(t);
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  const [a, b] = board.tickets;
+  a!.status = "in_progress";
+  b!.unresolved_blockers = ["T-1"];
+  const initial = await builds.track(ws, snapshot, "main");
+  assert.deepEqual(initial.criteria.map((c) => c.state), ["active", "planned"]);
+  assert.deepEqual(initial.tickets.find((r) => r.id === "T-2")?.blockedBy, ["T-1"]);
+  assert.equal(initial.criteria[0]?.ticket, "T-1");
+  assert.equal(initial.tickets[0]?.specCommit, git("rev-parse", "HEAD").toString().trim());
+  const changed = iterate(ws, "main", { requirements: structuredClone(snapshot.requirements), wireframes: [], architecture: [] }).snapshot;
+  changed.requirements[0]!.requirements[1]!.criteria[0]!.text = "New sorting rules.";
+  const later = await builds.track(ws, changed, "main");
+  assert.deepEqual(later.criteria.map((c) => c.state), ["active", "recheck"]);
+  assert.equal(later.tickets[0]?.snapshot, 1);
+  changed.wireframes.push(wf("new-screen", "req"));
+  const amended = await builds.track(ws, changed, "main");
+  assert.equal(amended.criteria[0]?.state, "recheck");
+  assert.ok(scope(ws, changed, "main", amended.commit, board.tickets, amended).changed.has(first));
+  a!.status = "done";
+  b!.status = "closed";
+  await builds.prepare(ws, snapshot, "main");
+  const archived = await builds.track(ws, snapshot, "main");
+  assert.deepEqual(archived.criteria.map((c) => c.state), ["recheck", "recheck"]);
+  assert.equal(archived.tickets.length, 2);
+  board.tickets.splice(0);
+  assert.ok((await builds.track(ws, snapshot, "main")).tickets.every((t) => t.status === "missing"));
+  git("branch", "other");
+  assert.ok((await builds.track(ws, snapshot, "other")).criteria.every((c) => c.state === "unknown"));
+});
+
+test("Git evidence separates the checked commit from a merge, catches stale receipts and reversions", async (t) => {
+  const { ws, snapshot, root, git, folder } = await repo(t);
+  const board = fakeBoard();
+  const rows: import("../server/autobuild.ts").BoardBuild[] = [];
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => ({ ...board, builds: async () => rows }), root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A"]);
+  const track = () => builds.track(ws, snapshot, "main");
+  git("switch", "-qc", "feature");
+  git("commit", "-qam", "work");
+  const sha = git("rev-parse", "HEAD").toString().trim();
+  const tree = git("rev-parse", "HEAD^{tree}").toString().trim();
+  git("switch", "-q", "main");
+  const row = {
+    id: "b", slug: "feature", ticket_id: "T-1", target_branch: "main", status: "merged", stage: "merged",
+    summary: "Done", blocked_reason: null, created_at: "", head_sha: sha, merge_approved_sha: sha, pr_url: null,
+    verify_status: "passed", verify_sha: sha, verify_receipt_id: "r",
+    receipt: { id: "r", build_id: "b", clean: true, passed: true, created_at: "", tree_sha: tree, commit_sha: sha,
+      commands: [{ cmd: "npm test", exit_code: 0, duration_ms: 10 }] },
+  };
+  rows.push(row);
+  board.tickets[0]!.status = "done";
+  assert.equal((await track()).criteria[0]!.state, "recheck");
+  git("merge", "--no-ff", "-qm", "merge", "feature");
+  row.head_sha = row.merge_approved_sha = git("rev-parse", "HEAD").toString().trim();
+  const merged = await track();
+  assert.deepEqual(merged.criteria.map((c) => c.state), ["landed", "unknown"]);
+  assert.equal(merged.tickets[0]?.builds[0]?.landed, row.head_sha);
+  assert.equal(merged.tickets[0]?.builds[0]?.receipt?.commit_sha, sha);
+  row.receipt.clean = false;
+  assert.equal((await track()).criteria[0]?.state, "recheck");
+  row.receipt.clean = true;
+  row.receipt.tree_sha = sha;
+  assert.equal((await track()).criteria[0]?.state, "recheck");
+  row.receipt.tree_sha = tree;
+  await writeFile(join(folder, "other"), "unrelated");
+  git("add", "other");
+  git("commit", "-qm", "unrelated");
+  assert.equal((await track()).criteria[0]?.state, "landed");
+  git("revert", "--no-edit", sha);
+  assert.equal((await track()).criteria[0]?.state, "recheck");
+});
+
+test("Autobuild 2.x progress reads active, failed, passing and merged builds without a supervisor", { skip: !ab }, async (t) => {
+  const { ws, snapshot, root, git, folder } = await repo(t);
+  const cli = (...args: string[]) => execFileSync(ab!, ["--json", ...args], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } });
+  cli("init", "--no-agent");
+  const config = join(folder, ".autobuild/autobuild.toml");
+  const original = await readFile(config, "utf8");
+  const checks = (cmd: string) => writeFile(config, original.replace("commands = []", `commands = ["${cmd}"]`));
+  await checks("grep complete list.ts");
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => new LocalBoard(folder, ab), root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  git("restore", "list.ts");
+  cli("ticket", "update", "T-1", "--status", "ready");
+  const { worktree_path } = JSON.parse(cli("build", "start", "T-1", "--slug", "track-test").toString());
+  try {
+    const track = () => builds.track(ws, snapshot, "main");
+    assert.equal((await track()).criteria[0]?.state, "active");
+    assert.throws(() => cli("verify", "--build", "track-test"));
+    assert.equal((await track()).tickets.find((r) => r.id === "T-1")?.builds[0]?.receipt?.passed, false);
+    await writeFile(join(worktree_path, "list.ts"), "complete");
+    git("-C", worktree_path, "commit", "-qam", "work");
+    cli("verify", "--build", "track-test");
+    cli("merge", "approve", "track-test");
+    const result = await track();
+    assert.deepEqual(result.criteria.map((c) => c.state), ["landed", "planned"]);
+    assert.deepEqual(result.tickets.find((r) => r.id === "T-2")?.blockedBy, []);
+  } finally {
+    if (git("worktree", "list", "--porcelain").toString().includes(worktree_path)) git("worktree", "remove", "--force", worktree_path);
+  }
+});

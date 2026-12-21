@@ -61,7 +61,7 @@ specs/meal-planner/
   .autospec.json             worksheet, snapshot identity and Git blob IDs
 ```
 
-Publishing replaces generated files and removes obsolete ones. Unrelated files stay in place. Conflicting edits or another worksheet’s manifest stop the operation. Git retains prior publications. The README identifies the intended snapshot and shows implementation as unverified. The dialog also shows the latest design and locally recorded ticket IDs for the published snapshot. Ticket progress is available in Autobuild.
+Publishing replaces generated files and removes obsolete ones. Unrelated files stay in place. Conflicting edits or another worksheet’s manifest stop the operation. Git retains prior publications. The README identifies the intended snapshot and shows implementation as unverified. The dialog also shows the latest design and locally recorded ticket IDs for the published snapshot. Open **Builds** for ticket progress.
 
 If there is no local Git branch, **Export files without Git** still writes a standalone copy.
 
@@ -85,6 +85,19 @@ Reopen the same snapshot and Git target to see the saved review and filed IDs. I
 A replacement ADR records the previous document key and ADR ID and explains why that choice no longer fits. Each link needs its own reason. Autospec derives the previous record's superseded status for that snapshot. Older worksheets with explanations in prose still open. Only structured links automatically retire a decision from build reviews.
 
 For design details and the proposed follow-up workflow, see [Autobuild integration](docs/autobuild.md).
+
+## Tracking builds
+
+Open **Builds** in the worksheet header or **Track snapshot** from Prepare build. Choose the design snapshot and local Git target. The tracker reads Autospec’s local filing records for that snapshot and its ancestors, including archived reviews. It checks the local board and Git every 15 seconds while open and updates the worksheet’s active count every minute while visible. Refresh checks immediately. Tracking never runs agents, verification or merges.
+
+Expand a ticket’s filed scope or verification receipt for details. Filter **Implementation evidence** by state to find work that needs attention.
+
+- **No evidence** means there is no local filing for this item. Existing code may still implement it.
+- **Planned** means a ticket is on the board. **In progress** includes blocked builds.
+- **Landed** means the matching ticket is done, its merge is on the target and a clean passing build receipt matches the Git history.
+- **Recheck** flags changed scope, missing or conflicting records, inconclusive checks or later edits to implementation files. It can flag legitimate follow-up changes. Changes in other files can also affect behavior.
+
+Build checks alone cannot verify individual acceptance criteria. Prepare build uses these findings to guide a fresh inspection. No submission or publication is triggered by tracking.
 
 ## History and branches
 

@@ -1711,3 +1711,23 @@ a.button.small {
   .build-check { grid-template-columns: 1fr; }
   .build-target button, .build-dialog footer button { width: 100%; }
 }
+
+.tracker-button { white-space: nowrap; }
+.tracker .landing-summary, .tracker .check-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.tracker progress { width: 100%; height: 10px; margin: 10px 0; accent-color: var(--good); }
+.tracker .attempt { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.tracker .check-command { font-size: 13px; margin-top: 6px; }
+.tracker .build-ticket .row { align-items: baseline; }
+.tracker .build-ticket .build-action { white-space: nowrap; }
+.tracker .build-check { font-size: 14px; }
+.tracker .build-target select { color: var(--ink); background: var(--panel); }
+@media (max-width: 510px) {
+  .sheet-header .tracker-button { padding: 6px; }
+  .tracker .build-target select { flex-basis: 100%; }
+}

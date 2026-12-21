@@ -259,6 +259,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     try {
       if (b.action === "targets") return send(res, 200, await targets(ws.folder));
       const target = str(b.target, "A target branch", 1024);
+      if (b.action === "progress") return send(res, 200, await builds.track(ws, snap, target));
       if (b.action === "status") return send(res, 200, await builds.status(ws, snap, target));
       if (b.action === "publish") {
         if (!ws.branches.some((branch) => branch.headSnapshotId === snap.id)) throw new HttpError(409, "Publish the latest snapshot on this design branch.");

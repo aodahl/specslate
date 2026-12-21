@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 
 const labels = { preserve: "Preserve", create: "Create", change: "Change", covered: "On board", question: "Needs input", defer: "Deferred" };
 
-export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onClose }: { ws: Worksheet; publishOnly?: boolean; onExport?: () => void; snapshotId: string; onClose: () => void }) {
+export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, onClose }: { ws: Worksheet; onTrack?: (target: string) => void; publishOnly?: boolean; onExport?: () => void; snapshotId: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const [target, setTarget] = useState("");
@@ -129,7 +129,7 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onClose }: 
             <h3>{status.snapshot ? `${status.snapshot.legacy ? "Legacy export" : "Published"} · Snapshot ${status.snapshot.number}` : "No published specification"} on {target}</h3>
             <p><code>{status.dir}/</code></p>
             {head && <p>Latest design on {branch?.name} · Snapshot {head.number}</p>}
-            <p>Implementation unverified</p>
+            {onTrack && <button className="small secondary" disabled={!!busy} onClick={() => onTrack(target)}>Track snapshot {snap.number}</button>}
             {!!status.filed.length && <p>Tickets filed for this snapshot · {status.filed.join(", ")}</p>}
             {status.snapshot && status.snapshot.id !== snap.id && (publishOnly || !review || remaining.length > 0) && (
               <p className="build-warning">{publishOnly ? "Publishing" : "Filing tickets"} will replace snapshot {status.snapshot.number} with snapshot {snap.number}. Earlier versions stay in Git.</p>
@@ -214,7 +214,7 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onClose }: 
       </footer>}
       {review && (
         <footer className="row">
-          <span className="muted grow" aria-live="polite">{filed.length ? `Filed ${filed.map((t) => t.filed).join(", ")}. ` : ""}Mark ready in Autobuild to start.</span>
+          <span className="muted grow" aria-live="polite">{filed.length ? `Filed ${filed.map((t) => t.filed).join(", ")}. ` : ""}Manage ticket status in Autobuild.</span>
           {!!remaining.length && review.publication?.stable && (
             <>
               {!review.publication.commit && <span className="build-notice">Submitting commits all snapshot documents and wireframes to local <b>{review.target}</b> unless already present. Each ticket will pin the exact Git commit. Nothing is pushed.</span>}

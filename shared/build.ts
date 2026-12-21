@@ -55,3 +55,59 @@ export function filingOrder(tickets: BuildTicket[], selected: string[]): BuildTi
   selected.forEach(visit);
   return result;
 }
+
+export type EvidenceState = "unknown" | "planned" | "active" | "landed" | "recheck";
+
+export interface VerifyReceipt {
+  id: string;
+  commit_sha: string;
+  tree_sha: string;
+  passed: boolean;
+  clean: boolean;
+  created_at: string;
+  commands: { cmd: string; exit_code: number | null; duration_ms: number }[];
+}
+
+export interface TrackedBuild {
+  id: string;
+  slug: string;
+  status: string;
+  stage: string;
+  summary: string;
+  blocked_reason: string | null;
+  head_sha: string | null;
+  verify_status: string;
+  verify_sha: string | null;
+  merge_approved_sha: string | null;
+  pr_url: string | null;
+  created_at: string;
+  receipt?: VerifyReceipt;
+  landed?: string;
+  warning?: string;
+}
+
+export interface TrackedTicket {
+  id: string;
+  title: string;
+  snapshot: number;
+  specCommit?: string;
+  status: string;
+  dependencies: string[];
+  blockedBy: string[];
+  builds: TrackedBuild[];
+  state: EvidenceState;
+  reason?: string;
+  keys: string[];
+}
+
+export interface BuildProgress {
+  target: string;
+  commit: string;
+  snapshot: number;
+  checkedAt: string;
+  tickets: TrackedTicket[];
+  criteria: {
+    key: string; text: string; kind: "criterion" | "decision"; version: string;
+    state: EvidenceState; ticket?: string; reason?: string;
+  }[];
+}

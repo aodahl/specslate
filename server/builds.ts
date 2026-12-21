@@ -3,7 +3,8 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { filingOrder, type BuildReview } from "../shared/build.ts";
-import type { FeatureSummary, Snapshot, Worksheet } from "../shared/model.ts";
+import { ancestors, type FeatureSummary, type Snapshot, type Worksheet } from "../shared/model.ts";
+import { progress, type Filing } from "./buildProgress.ts";
 import { LocalBoard, revision, type BoardTicket } from "./autobuild.ts";
 import { pinTicket, publicationDir, publicationStatus, publishSnapshot } from "./buildSnapshot.ts";
 import { scope, type Scope } from "./buildReview.ts";
@@ -26,7 +27,7 @@ function specVersion(snap: Snapshot) {
 }
 
 function boardVersion(tickets: BoardTicket[], target: string) {
-  return digest(tickets.filter((t) => t.target_branch === target).sort((a, b) => a.id.localeCompare(b.id)));
+  return digest(tickets.filter((t) => t.target_branch === target).map(({ unresolved_blockers: _, ...t }) => t).sort((a, b) => a.id.localeCompare(b.id)));
 }
 
 /** Persist locally outside the repository. Never submit a ticket body supplied by an HTTP client or checkout. */
@@ -35,7 +36,7 @@ export class Builds {
 
   constructor(
     private readonly analyze: (input: Scope) => Promise<BuildReview>,
-    private readonly boardFor: (folder: string) => Pick<LocalBoard, "read" | "create"> = (folder) => new LocalBoard(folder),
+    private readonly boardFor: (folder: string) => Pick<LocalBoard, "read" | "create"> & Partial<Pick<LocalBoard, "builds">> = (folder) => new LocalBoard(folder),
     private readonly root = join(homedir(), ".autospec", "builds"),
     private readonly features: (ws: Worksheet) => Promise<FeatureSummary[]> = async () => [],
   ) {}
@@ -74,24 +75,47 @@ export class Builds {
     }
   }
 
-  async status(ws: Worksheet, snap: Snapshot, target: string) {
-    const status = await publicationStatus(ws, snap, target, await this.features(ws));
-    const published = ws.snapshots.find((s) => s.id === status.snapshot?.id);
-    const filed = new Set<string>();
-    if (published) {
-      // A refreshed review archives the previous receipts, even for the same snapshot.
-      const dir = this.dir(ws, published, target);
+  private async filings(ws: Worksheet, snapshots: Snapshot[], target: string) {
+    const result: Filing[] = [];
+    for (const snapshot of snapshots) {
+      const dir = this.dir(ws, snapshot, target);
       const files = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
         if (err.code === "ENOENT") return [];
         throw err;
       });
+      const saved: Saved[] = [];
       for (const file of files) {
-        if (!file.endsWith(".json")) continue;
-        const { review } = JSON.parse(await readFile(join(dir, file), "utf8")) as Saved;
-        for (const ticket of review.tickets) if (ticket.filed) filed.add(ticket.filed);
+        if (file !== "latest.json" && !/^[a-f0-9-]{36}\.json$/.test(file)) continue;
+        const record: Saved = JSON.parse(await readFile(join(dir, file), "utf8"));
+        if (file === "latest.json" || file === record.review.id + ".json") saved.push(record);
+      }
+      saved.sort((a, b) => b.review.createdAt.localeCompare(a.review.createdAt));
+      const seen = new Set<string>();
+      for (const { review, boardId } of saved) {
+        if (seen.has(review.id)) continue;
+        seen.add(review.id);
+        for (const ticket of review.tickets) if (ticket.filed) result.push({ review, ticket, boardId, snapshot });
       }
     }
-    return { ...status, filed: [...filed] };
+    return result;
+  }
+
+  async status(ws: Worksheet, snap: Snapshot, target: string) {
+    const status = await publicationStatus(ws, snap, target, await this.features(ws));
+    const published = ws.snapshots.filter((s) => s.id === status.snapshot?.id);
+    const records = await this.filings(ws, published, target);
+    return { ...status, filed: [...new Set(records.map((r) => r.ticket.filed!))] };
+  }
+
+  async track(ws: Worksheet, snap: Snapshot, target: string, commit?: string, current?: Awaited<ReturnType<LocalBoard["read"]>>) {
+    const head = commit ?? await revision(ws.folder, target);
+    const records = await this.filings(ws, ancestors(ws, snap.id), target);
+    const board = this.boardFor(ws.folder);
+    // Worksheets without local filings require neither a board nor the CLI.
+    const data = current ?? (records.length ? await board.read() : { id: "", tickets: [] });
+    const ids = new Set(records.filter((r) => r.boardId === data.id).map((r) => r.ticket.filed!));
+    const builds = ids.size && board.builds ? await board.builds(data.id, target, ids) : [];
+    return progress(ws, snap, target, head, records, data, builds);
   }
 
   publish(ws: Worksheet, snap: Snapshot, target: string, commit: string) {
@@ -105,7 +129,8 @@ export class Builds {
     return this.exclusive(ws.folder, async () => {
       const commit = await revision(ws.folder, target);
       const board = await this.boardFor(ws.folder).read();
-      const review = await this.analyze(scope(ws, snap, target, commit, board.tickets));
+      const evidence = await this.track(ws, snap, target, commit, board);
+      const review = await this.analyze(scope(ws, snap, target, commit, board.tickets, evidence));
       const dir = this.dir(ws, snap, target);
       const previous = await this.load(dir);
       if (previous) await writeFile(join(dir, previous.review.id + ".json"), JSON.stringify(previous), { mode: 0o600 });

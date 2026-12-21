@@ -1,4 +1,4 @@
-import type { BuildReview } from "../../shared/build.ts";
+import type { BuildProgress, BuildReview } from "../../shared/build.ts";
 import { useEffect, useState } from "react";
 import type { ActivityEvent, FeatureSummary, Worksheet, WorksheetSummary } from "../../shared/model.ts";
 
@@ -60,6 +60,8 @@ export const api = {
   merge: (ws: WorksheetRef, targetBranchId: string, sourceBranchId: string, note: string) => call<WorksheetView>("POST", sheetPath(ws, "/merges"), { targetBranchId, sourceBranchId, note }),
   buildTargets: (ws: WorksheetRef, snapshotId: string) =>
     call<{ branches: string[]; current: string }>("POST", sheetPath(ws, "/builds"), { action: "targets", snapshotId }),
+  buildProgress: (ws: WorksheetRef, snapshotId: string, target: string) =>
+    call<BuildProgress>("POST", sheetPath(ws, "/builds"), { action: "progress", snapshotId, target }),
   publicationStatus: (ws: WorksheetRef, snapshotId: string, target: string) =>
     call<{ dir: string; commit: string; snapshot: { number: number; id: string; legacy: boolean } | null; filed: string[] }>(
       "POST", sheetPath(ws, "/builds"), { action: "status", snapshotId, target }),

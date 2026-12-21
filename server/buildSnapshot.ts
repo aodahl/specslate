@@ -27,6 +27,14 @@ export function pinTicket(body: string, commit: string) {
   return body.slice(0, at) + instruction + body.slice(at + heading.length);
 }
 
+export function relevantWireframes(snap: Snapshot, docKey: string, keys: string[]) {
+  const doc = snap.requirements.find((d) => d.key === docKey);
+  if (!doc) return [];
+  const stories = doc.requirements.filter((r) => r.criteria.some((c) => keys.includes(`${doc.key}/${c.id}`)));
+  return snap.wireframes.filter((wf) =>
+    wf.requirementsKey === doc.key && (!wf.covers.length || stories.some((r) => wf.covers.includes(r.id))));
+}
+
 /** Link the files that explain this work. The full snapshot is always reachable through the index. */
 export function ticketFiles(snap: Snapshot, dir: string, keys: string[]) {
   const docs = new Set(keys.map((key) => key.split("/")[0]));
@@ -34,11 +42,7 @@ export function ticketFiles(snap: Snapshot, dir: string, keys: string[]) {
   for (const doc of snap.requirements) {
     if (!docs.has(doc.key)) continue;
     paths.push(`requirements/${doc.key}.md`);
-    const stories = doc.requirements.filter((r) => r.criteria.some((c) => keys.includes(`${doc.key}/${c.id}`)));
-    for (const wf of snap.wireframes) {
-      if (wf.requirementsKey === doc.key && (!wf.covers.length || stories.some((r) => wf.covers.includes(r.id))))
-        paths.push(`wireframes/${wf.key}.html`);
-    }
+    for (const wf of relevantWireframes(snap, doc.key, keys)) paths.push(`wireframes/${wf.key}.html`);
   }
   for (const doc of snap.architecture) {
     if (docs.has(doc.key) || doc.supports.some((key) => docs.has(key))) paths.push(`architecture/${doc.key}.md`);

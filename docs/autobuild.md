@@ -6,7 +6,9 @@ Design proposal for Autobuild 2.x
 | --- | --- | --- |
 | 1 | Compare a snapshot with a Git commit and board, then review proposed tickets | Implemented |
 | 2 | Commit the full snapshot locally, then create selected triage tickets with blockers and store receipts | Implemented |
-| 3 | Track builds, landed changes and acceptance evidence | Planned |
+| 3A | Track tickets, dependencies, builds and verification receipts | Implemented |
+| 3B | Match implementation evidence to a snapshot and Git target | Implemented |
+| 3C | Establish acceptance evidence for individual criteria | Planned |
 | 4 | Propose spec iterations from build decisions | Planned |
 
 See [setup and usage](../README.md#preparing-an-autobuild-handoff) for the current workflow.
@@ -47,7 +49,7 @@ If resends depend on the new expiry rule, B has A as a blocker. If both can ship
 ## How Autospec prepares the review
 
 1. **Pin the inputs.** Capture the worksheet, branch and snapshot IDs, repository, Git target and its commit. An Autospec branch need not have a corresponding Git branch. Inspect the target tree, excluding changes that exist only in the editor's checkout. If the target moves before filing, stop and require a fresh review.
-2. **Enumerate scope in code.** Walk the selected snapshot's stories and criteria. Use worksheet ID, document key and item ID together. Check for duplicate IDs. Compare each open Autospec ticket’s recorded version of its criteria and applicable architecture decisions with the selected snapshot. Stage 3 adds comparison against verified deliveries. Include removals for review. The worksheet's previous-round diff and small-change flag are display aids. Even a one-word edit can change behavior.
+2. **Enumerate scope in code.** Walk the selected snapshot's stories and criteria. Use worksheet ID, document key and item ID together. Check for duplicate IDs. Compare each open Autospec ticket’s recorded version of its criteria and applicable architecture decisions with the selected snapshot. Compare previous deliveries and flag stale evidence. Include removals for review. The worksheet's previous-round diff and small-change flag are display aids. Even a one-word edit can change behavior.
 3. **Assess coverage with a read-only agent.** Give it the current spec, relevant code, tests, and matching open and completed tickets. On first use examine every criterion. Ask for evidence at the pinned revision, the current behavior and the remaining gap. Distinguish code inspection from a passing behavior check. Show uncertainty when evidence is weak. A missing test alone does not establish a missing feature.
 4. **Group by independently testable outcome.** Start with one story, combine closely coupled stories, and split large ones where separate changes can be verified and merged independently. Give each gap one owning ticket. Other tickets may cite it as a constraint. A binding ADR change can justify separate migration work even when the stories are unchanged. Ask for a checkable outcome in that case.
 5. **Validate the proposal.** Every criterion must be accounted for, including preserved behavior, work already underway, explicit deferrals and open questions. Reject unknown IDs, duplicate ownership and dependency cycles. Require an explicit decision before removing behavior. Show the proposed ticket bodies and destination before writing.
@@ -83,7 +85,15 @@ File prerequisites first and pass their returned IDs via `--blocked-by`. Leave p
 
 Persist a local handoff record separately from the snapshot. Save the reviewed inputs, ticket bodies, dependencies and stable item references before filing. Record each returned board and ticket ID immediately. Serialize submissions for the same plan. On an interrupted write, search the board for the exact reference and reconcile it before retrying. Stop on an ambiguous result.
 
-On the next preview, match open work across snapshots by criterion and compare its scope. Flag stale or overlapping work for review. Never silently rewrite running tickets. In stage 3, track evidence per criterion, including the version of its text and constraints, landed revision and available acceptance results. A ticket marked done is a lead to investigate. Recheck against the current target if evidence is absent, stale or contradicted. An unchanged snapshot can still need work after a revert.
+On the next preview, match open work across snapshots by criterion and compare its scope. Flag stale or overlapping work for review. Never silently rewrite running tickets. Use the recorded version of each item and its constraints, the landed revision and available build results. A ticket marked done is a lead to investigate. Recheck against the current target if evidence is absent, stale or contradicted. An unchanged snapshot can still need work after a revert.
+
+## Tracking and implementation evidence
+
+Use the [Builds view](../README.md#tracking-builds) for a read-only projection of local filings. Follow the selected snapshot’s parents, including merged designs. Within each snapshot, prefer the newest filing for a given item. Check the board identity, target and saved ticket contents before attributing work. Match `ab --json ticket list --all` and `ab --json build list --all` by ticket ID and target. Keep all attempts visible and assess the newest attempt. Fetch the latest receipt with `ab --json build show <slug>`.
+
+For a local merge, confirm the merged revision is reachable from the selected tip. Check the receipt’s clean flag, commands, Git tree and commit, including ancestry from publication through verification to merge. The tested commit and the merge commit may differ. Compare files changed between publication and verification against subsequent differences on the target, excluding specification and worksheet files. This conservative check can flag unrelated edits in shared files and miss behavioral regressions elsewhere. Unavailable history, including an untraceable squash, requires review.
+
+Recompute on refresh from the local review archive, board and Git history. A missing local archive means coverage is unknown. Build receipts can show passing checks while leaving acceptance unverified. Stage 3C will need explicit mappings between checks and criteria before reporting a fully verified snapshot.
 
 ## Decisions during a build
 

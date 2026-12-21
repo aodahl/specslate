@@ -6,6 +6,7 @@ import { branchExportDir } from "../../shared/slug.ts";
 import { api, useWorksheet } from "./api.ts";
 import { buildGraph, type WorksheetNode } from "./graph.ts";
 import { edgeTypes, nodeTypes, WorksheetContext, type WorksheetActions } from "./nodes.tsx";
+import { BuildTracker, type TrackingSelection } from "./BuildTracker.tsx";
 import { BuildDialog } from "./BuildDialog.tsx";
 import { ChatPanel } from "./ChatPanel.tsx";
 import { DocPanel, type OpenDoc } from "./DocPanel.tsx";
@@ -16,6 +17,7 @@ import { baseName } from "./Home.tsx";
 
 export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
   const { view, activity, error } = useWorksheet({ id, folder });
+  const [tracking, setTracking] = useState<TrackingSelection | null>(null);
   const [build, setBuild] = useState<{ snapshotId: string; publishOnly: boolean } | null>(null);
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [openWireframe, setOpenWireframe] = useState<OpenWireframe | null>(null);
@@ -28,6 +30,8 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
   // The branch the chat is on: at first, the one worked on last.
   const [chosenBranch, setBranch] = useState<string | null>(null);
   const branchId = (ws && chosenBranch && branchOf(ws, chosenBranch) ? chosenBranch : ws?.rounds.at(-1)?.branchId) ?? MAIN_BRANCH;
+
+  const head = ws?.branches.find((b) => b.id === branchId)?.headSnapshotId ?? ws?.snapshots.at(-1)?.id;
 
   // On a narrow screen the chat covers the canvas, and the header switches between them.
   const [showChat, setShowChat] = useState(false);
@@ -112,6 +116,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           </span>
           <span className="grow" />
           {view.running && <span className="status-working">Agent working…</span>}
+          {head && <BuildTracker key={ws.id} ws={ws} head={head} selection={tracking} select={setTracking} />}
           <ThemeSelector />
           <button className="secondary small narrow-only chat-toggle" onClick={() => setShowChat((v) => !v)} aria-pressed={showChat}>
             {showChat ? "Worksheet" : "Chat"}
@@ -139,7 +144,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           )}
           <ChatPanel worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
         </div>
-        {build && <BuildDialog ws={ws} {...build} onExport={() => { exportSnapshot(build.snapshotId); setBuild(null); }} onClose={() => setBuild(null)} />}
+        {build && <BuildDialog ws={ws} {...build} onTrack={(target) => { setTracking({ snapshotId: build.snapshotId, target }); setBuild(null); }} onExport={() => { exportSnapshot(build.snapshotId); setBuild(null); }} onClose={() => setBuild(null)} />}
         {openWireframe && (
           <WireframeViewer
             worksheet={ws}
