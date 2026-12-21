@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import type { BuildProgress, EvidenceState, TrackedBuild } from "../../shared/build.ts";
 import { headSnapshot, type Worksheet } from "../../shared/model.ts";
+import { BuildDiscussion } from "./BuildDiscussion.tsx";
 import { api } from "./api.ts";
 
 const labels = { unknown: "No evidence", planned: "Planned", active: "In progress", landed: "Landed", recheck: "Recheck" };
@@ -36,7 +37,9 @@ function Attempt({ build: b }: { build: TrackedBuild }) {
   </div>;
 }
 
-function Evidence({ data }: { data: BuildProgress }) {
+function Evidence({ data, ws, snapshotId, openBranch }: {
+  data: BuildProgress; ws: Worksheet; snapshotId: string; openBranch: (id: string) => void;
+}) {
   const [filter, setFilter] = useState<EvidenceState | "all">("all");
   const criteria = data.criteria.filter((c) => c.kind === "criterion");
   const decisions = data.criteria.filter((c) => c.kind === "decision");
@@ -62,7 +65,10 @@ function Evidence({ data }: { data: BuildProgress }) {
         {!!t.blockedBy.length && <div>Waiting for {t.blockedBy.join(", ")}</div>}
         {!t.builds.length && <div className="muted small-text">No build recorded</div>}
         {t.reason && t.reason !== t.builds[0]?.warning && <div className="build-warning">{t.reason}</div>}
-        {t.builds.map((b) => <Attempt build={b} key={b.id} />)}
+        {t.builds.map((b) => <div key={b.id}>
+          <Attempt build={b} />
+          <BuildDiscussion ws={ws} build={{ snapshotId, target: data.target, ticketId: t.id, buildId: b.id }} openBranch={openBranch} />
+        </div>)}
         <details><summary>Filed scope · {t.keys.length}</summary>{t.keys.map((key) => <div key={key}>{key}</div>)}</details>
       </section>
     ))}
@@ -86,7 +92,8 @@ function Evidence({ data }: { data: BuildProgress }) {
 
 export interface TrackingSelection { snapshotId: string; target: string }
 
-export function BuildTracker({ ws, head, selection, select }: {
+export function BuildTracker({ ws, head, selection, select, openBranch }: {
+  openBranch: (id: string) => void;
   ws: Worksheet; head: string; selection: TrackingSelection | null; select: (s: TrackingSelection | null) => void;
 }) {
   const { id, folder } = ws;
@@ -182,7 +189,7 @@ export function BuildTracker({ ws, head, selection, select }: {
           {design && <>Latest design · Snapshot {design.number} &nbsp; </>}
           {published?.target === target && published.commit === shown.commit && published.label}
         </div>}
-        {shown && <Evidence key={target + snapshotId} data={shown} />}
+        {shown && <Evidence key={target + snapshotId} data={shown} ws={ws} snapshotId={snapshotId} openBranch={openBranch} />}
       </div>
     </dialog>, document.body)}
   </>;

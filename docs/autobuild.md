@@ -5,11 +5,11 @@ Design proposal for Autobuild 2.x
 | Stage | Scope | Status |
 | --- | --- | --- |
 | 1 | Compare a snapshot with a Git commit and board, then review proposed tickets | Implemented |
-| 2 | Commit the full snapshot locally, then create selected triage tickets with blockers and store receipts | Implemented |
+| 2 | Publish the snapshot, create or revise selected tickets and save receipts | Implemented |
 | 3A | Track tickets, dependencies, builds and verification receipts | Implemented |
 | 3B | Match implementation evidence to a snapshot and Git target | Implemented |
-| 3C | Establish acceptance evidence for individual criteria | Planned |
-| 4 | Propose spec iterations from build decisions | Planned |
+| 3C | Establish acceptance evidence for individual criteria | Deferred |
+| 4 | Propose spec iterations from build decisions | Implemented |
 
 See [setup and usage](../README.md#preparing-an-autobuild-handoff) for the current workflow.
 
@@ -50,7 +50,7 @@ If resends depend on the new expiry rule, B has A as a blocker. If both can ship
 
 1. **Pin the inputs.** Capture the worksheet, branch and snapshot IDs, repository, Git target and its commit. An Autospec branch need not have a corresponding Git branch. Inspect the target tree, excluding changes that exist only in the editor's checkout. If the target moves before filing, stop and require a fresh review.
 2. **Enumerate scope in code.** Walk the selected snapshot's stories and criteria. Use worksheet ID, document key and item ID together. Check for duplicate IDs. Compare each open Autospec ticket’s recorded version of its criteria and applicable architecture decisions with the selected snapshot. Compare previous deliveries and flag stale evidence. Include removals for review. The worksheet's previous-round diff and small-change flag are display aids. Even a one-word edit can change behavior.
-3. **Assess coverage with a read-only agent.** Give it the current spec, relevant code, tests, and matching open and completed tickets. On first use examine every criterion. Ask for evidence at the pinned revision, the current behavior and the remaining gap. Distinguish code inspection from a passing behavior check. Show uncertainty when evidence is weak. A missing test alone does not establish a missing feature.
+3. **Assess coverage with a read-only agent.** Give it the current spec, relevant code, tests, and matching open and completed tickets. On first use examine every criterion. The review agent sees the selected snapshot separately from the implementation at the review commit. Git searches exclude prior publications for this feature. Observations about older files belong in review evidence. Autospec supplies the authoritative file paths and pins the publication commit when filing or revising tickets. Distinguish code inspection from a passing behavior check. Show uncertainty when evidence is weak. A missing test alone does not establish a missing feature.
 4. **Group by independently testable outcome.** Start with one story, combine closely coupled stories, and split large ones where separate changes can be verified and merged independently. Give each gap one owning ticket. Other tickets may cite it as a constraint. A binding ADR change can justify separate migration work even when the stories are unchanged. Ask for a checkable outcome in that case.
 5. **Validate the proposal.** Every criterion must be accounted for, including preserved behavior, work already underway, explicit deferrals and open questions. Reject unknown IDs, duplicate ownership and dependency cycles. Require an explicit decision before removing behavior. Show the proposed ticket bodies and destination before writing.
 
@@ -87,21 +87,31 @@ Persist a local handoff record separately from the snapshot. Save the reviewed i
 
 On the next preview, match open work across snapshots by criterion and compare its scope. Flag stale or overlapping work for review. Never silently rewrite running tickets. Use the recorded version of each item and its constraints, the landed revision and available build results. A ticket marked done is a lead to investigate. Recheck against the current target if evidence is absent, stale or contradicted. An unchanged snapshot can still need work after a revert.
 
+### In-place ticket revisions
+
+Derive eligible IDs from saved receipts for the selected snapshot and its ancestors, the board and build history. Require the same board, target, title and body, a triage or icebox state, and no build attempts. Follow supersession links to transfer an ADR’s ownership to its replacement. Flag ambiguous matches and completely retired scope for manual review. A revision must retain every still-active owned item. With unchanged scope, require a content issue. Check the original snapshot identity, commit pin and required file links against the receipt and detect conflicting publication guidance. Ask the reviewer to quote and explain any other contradictory prose against the governing criterion or ADR. Show the reason and diff before submission. Flag unresolved issues as questions. Keep existing dependencies and order revisions by those edges.
+
+The reviewer proposes a complete replacement. The server supplies the original title and body for the diff and generates the new ownership markers, review reference and commit pin. Before publishing, validate the board and selected builds. Immediately before each update, check the live ticket and build history again. Run `ab --json ticket update --title=… --body - -- <id>` and confirm the returned ID, status, target, blockers and contents. The CLI provides no atomic compare-and-swap.
+
+On retry, match the new reference and exact body to the original ticket ID. Reconstruct the reviewed board fingerprint with the previous title and body so completed revisions can coexist with pending creations. Keep historical receipts and use the nearest filing of each ticket for tracking.
+
 ## Tracking and implementation evidence
 
 Use the [Builds view](../README.md#tracking-builds) for a read-only projection of local filings. Follow the selected snapshot’s parents, including merged designs. Within each snapshot, prefer the newest filing for a given item. Check the board identity, target and saved ticket contents before attributing work. Match `ab --json ticket list --all` and `ab --json build list --all` by ticket ID and target. Keep all attempts visible and assess the newest attempt. Fetch the latest receipt with `ab --json build show <slug>`.
 
 For a local merge, confirm the merged revision is reachable from the selected tip. Check the receipt’s clean flag, commands, Git tree and commit, including ancestry from publication through verification to merge. The tested commit and the merge commit may differ. Compare files changed between publication and verification against subsequent differences on the target, excluding specification and worksheet files. This conservative check can flag unrelated edits in shared files and miss behavioral regressions elsewhere. Unavailable history, including an untraceable squash, requires review.
 
-Recompute on refresh from the local review archive, board and Git history. A missing local archive means coverage is unknown. Build receipts can show passing checks while leaving acceptance unverified. Stage 3C will need explicit mappings between checks and criteria before reporting a fully verified snapshot.
+Recompute on refresh from the local review archive, board and Git history. A missing local archive means coverage is unknown. Build receipts can show passing checks while leaving acceptance unverified. Stage 3C is deferred. Autobuild owns testing and review. Autospec reports delivery evidence and leaves criterion acceptance unverified.
 
 ## Decisions during a build
 
-Keep the first release one-way. Answer questions in [Autobuild](https://www.autobuild.run/docs/operating/). A choice of internal helper stays there. A new permission rule, visible interaction or reversal of an ADR belongs in Autospec. For example, invalidating the original link on resend changes what recipients can do.
+Answer questions in [Autobuild](https://www.autobuild.run/docs/operating/). Keep an internal helper choice there. A new permission rule, visible interaction or ADR reversal may warrant a spec update. For example, invalidating the original link on resend changes what recipients can do.
 
-For now, paste the question, answer and ticket reference into a follow-up round. If the worksheet has moved on, branch from the built snapshot and use the existing merge flow. Review the resulting diff and reconcile the active ticket before filing further work. Leave disputed criteria unverified until the target and revised spec agree.
+**Build discussion** reads a selected attempt’s messages on demand. Resolve the channel through the filed ticket, board, target, build ID and `ab --json build show`. Use `ab --json msg read` to preview messages, including a reply’s thread root when available. Recheck both source texts before starting the proposal. The agent receives the reviewed text. Keep attachments and unrelated messages out of the round.
 
-Later, add **Propose spec update** to prefill that same round from a selected build message. Preserve the source build, message and snapshot IDs so importing twice is harmless. Require review before accepting the new snapshot and keep ticket creation a separate action.
+**Start proposal round** creates an Autospec branch from the filed snapshot and its first round together. Persist the source snapshot, Git target and pinned revision, ticket, build, channel, message, thread, author and timestamp. Reusing a build and message ID opens the original branch. Failed steps can be retried there. A new message can start a different proposal.
+
+Review the diff and explicitly merge into the destination design branch. A diverged branch goes through normal merge reconciliation. Check the active ticket in Autobuild before filing further work. No messages, ticket changes, publication or Git operations are triggered by accepting a design change.
 
 ## First release checks
 

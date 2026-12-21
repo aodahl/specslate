@@ -208,6 +208,7 @@ export interface ChatMessage {
 }
 
 export interface Round {
+  buildSource?: import("./build.ts").BuildSource;
   id: string;
   /** 1 for the first round. */
   number: number;

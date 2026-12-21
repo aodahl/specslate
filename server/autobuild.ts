@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { TicketRevision } from "../shared/build.ts";
 import { parse } from "smol-toml";
 import { z } from "zod";
 import { isSecretFile, SKIPPED_DIRS, SKIPPED_PATHS } from "./folder.ts";
@@ -42,7 +43,7 @@ export async function revision(folder: string, target: string) {
 }
 
 /** Only regular, readable blobs at the selected commit. No checkout, hooks, symlinks or working tree reads. */
-export async function gitReader(folder: string, commit: string) {
+export async function gitReader(folder: string, commit: string, exclude?: (path: string) => boolean) {
   const files = new Map<string, string>();
   const listing = await git(folder, "ls-tree", "-rlz", commit);
   for (const row of listing.split("\0")) {
@@ -51,7 +52,7 @@ export async function gitReader(folder: string, commit: string) {
     const path = match[3]!;
     if (path.split("/").some((part) => SKIPPED_DIRS.has(part) || isSecretFile(part))) continue;
     if ([...SKIPPED_PATHS].some((dir) => path.startsWith(dir + "/"))) continue;
-    files.set(path, match[1]!);
+    if (!exclude?.(path)) files.set(path, match[1]!);
   }
   const paths = [...files.keys()];
   return {
@@ -148,6 +149,42 @@ export class LocalBoard {
       result.push({ ...build, receipt: latest_receipt ?? undefined });
     }
     return result;
+  }
+
+  /** Resolve the channel from a live build. Never accept a channel name from the browser. */
+  async discussion(boardId: string, target: string, ticketId: string, buildId: string, limit: number, since?: number) {
+    if (await this.check() !== boardId) throw new Error("The local board changed.");
+    const run = async (...args: string[]) => JSON.parse(await command(this.folder, this.binary, ["--json", ...args]));
+    const rows = z.array(buildRow).parse(await run("build", "list", "--all"));
+    const match = rows.find((b) => b.id === buildId && b.target_branch === target && b.ticket_id === ticketId);
+    if (!match) throw new Error("No matching build for this ticket on the selected target.");
+    const { build, channel } = z.object({
+      build: buildRow,
+      channel: z.object({ id: z.string().min(1).refine((s) => !s.startsWith("-")), build_id: z.string(), kind: z.literal("build") }),
+    }).parse(await run("build", "show", match.slug));
+    if (channel.build_id !== buildId || build.id !== buildId || build.ticket_id !== ticketId || build.target_branch !== target)
+      throw new Error("Autobuild returned a different build channel.");
+    const messages = z.array(z.object({
+      channel_id: z.literal(channel.id), id: z.number().int().positive(), thread_id: z.number().int().positive().nullable(),
+      author: z.string(), body: z.string(), created_at: z.string(),
+    })).parse(await run("msg", "read", channel.id, "--limit", String(limit), ...(since === undefined ? [] : ["--since", String(since)])));
+    return { messages, channel: channel.id, slug: build.slug };
+  }
+
+  async revise(boardId: string, target: string, before: TicketRevision, title: string, body: string) {
+    if (await this.check() !== boardId) throw new Error("The local board changed. Refresh the review.");
+    const rows = z.array(buildRow).parse(JSON.parse(await command(this.folder, this.binary, ["--json", "build", "list", "--all"])));
+    if (rows.some((b) => b.ticket_id === before.id)) throw new Error(`${before.id} has build history. Review it in Autobuild.`);
+    const sameMetadata = (t: BoardTicket) => t.id === before.id && t.target_branch === target &&
+      t.status === before.status && t.blocked_by.length === before.blockedBy.length && before.blockedBy.every((id) => t.blocked_by.includes(id));
+    // The CLI has no conditional update. Recheck immediately and only write title and body.
+    const { ticket: live } = z.object({ ticket }).parse(await this.run(["show", "--", before.id]));
+    if (!sameMetadata(live) || live.body !== before.body || live.title !== before.title)
+      throw new Error(`${before.id} changed since review. Refresh before revising it.`);
+    const updated = ticket.parse(await this.run(["update", "--title=" + title, "--body", "-", "--", before.id], body));
+    if (!sameMetadata(updated) || updated.title !== title || updated.body !== body)
+      throw new Error(`Check ${before.id} in Autobuild. The update differs from the review.`);
+    return updated;
   }
 
   async create(boardId: string, target: string, title: string, body: string, blockers: string[]) {

@@ -8,7 +8,19 @@ export interface BuildCheck {
   owner?: string;
 }
 
+/** Original board content captured by the server for comparison and retry. */
+export interface TicketRevision {
+  id: string;
+  snapshot: number;
+  title: string;
+  body: string;
+  status: "triage" | "icebox";
+  blockedBy: string[];
+}
+
 export interface BuildTicket {
+  revision?: TicketRevision;
+  corrections?: string[];
   key: string;
   title: string;
   body: string;
@@ -33,6 +45,7 @@ export interface BuildReview {
   checks: BuildCheck[];
   removed: { key: string; text: string }[];
   tickets: BuildTicket[];
+  revisionNotes?: string[];
 }
 
 /** Prerequisites first. Shared by proposal validation, the selection UI and the actual write. */
@@ -54,6 +67,18 @@ export function filingOrder(tickets: BuildTicket[], selected: string[]): BuildTi
   }
   selected.forEach(visit);
   return result;
+}
+
+export function pinTicket(body: string, commit: string) {
+  const heading = "## Snapshot files";
+  const at = body.lastIndexOf(heading);
+  if (at < 0) throw new Error("Missing snapshot references. Refresh the review.");
+  const instruction = [
+    heading, "",
+    `Autospec-Spec-Commit: ${commit}`,
+    `Read each path below at this exact revision with \`git show ${commit}:<path>\`, even if the branch has a newer specification.`,
+  ].join("\n");
+  return body.slice(0, at) + instruction + body.slice(at + heading.length);
 }
 
 export type EvidenceState = "unknown" | "planned" | "active" | "landed" | "recheck";
@@ -110,4 +135,28 @@ export interface BuildProgress {
     key: string; text: string; kind: "criterion" | "decision"; version: string;
     state: EvidenceState; ticket?: string; reason?: string;
   }[];
+}
+
+/** Stable provenance for a proposal. The reviewed prompt lives on the round. */
+export interface BuildSource {
+  target: string;
+  snapshotId: string;
+  ticketId: string;
+  buildId: string;
+  slug: string;
+  channel: string;
+  messageId: number;
+  threadId: number | null;
+  author: string;
+  createdAt: string;
+  specCommit?: string;
+  fingerprint: string;
+}
+
+export interface Discussion {
+  messages: { id: number; author: string; created_at: string; body: string; thread_id: number | null }[];
+  more: boolean;
+  snapshot: number;
+  snapshotId: string;
+  channel: string;
 }

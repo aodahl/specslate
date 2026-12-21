@@ -1731,3 +1731,29 @@ a.button.small {
   .sheet-header .tracker-button { padding: 6px; }
   .tracker .build-target select { flex-basis: 100%; }
 }
+
+.build-discussion[open] {
+  padding: 0 12px 12px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.build-discussion summary { margin-bottom: 12px; }
+.build-discussion .row { flex-wrap: wrap; }
+.discussion-feed { max-height: 44dvh; overflow-y: auto; margin-top: 10px; }
+.discussion-feed article { border-top: 1px solid var(--line); padding: 14px 0; }
+.discussion-feed p { white-space: pre-wrap; font-size: 14px; margin: 8px 0; }
+.build-ticket .decision-draft label { display: block; margin-top: 12px; cursor: auto; }
+.decision-draft textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}

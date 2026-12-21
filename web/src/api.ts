@@ -1,6 +1,13 @@
-import type { BuildProgress, BuildReview } from "../../shared/build.ts";
+import type { BuildProgress, BuildReview, BuildSource, Discussion } from "../../shared/build.ts";
 import { useEffect, useState } from "react";
 import type { ActivityEvent, FeatureSummary, Worksheet, WorksheetSummary } from "../../shared/model.ts";
+
+export interface BuildRef {
+  snapshotId: string;
+  target: string;
+  ticketId: string;
+  buildId: string;
+}
 
 export interface WorksheetView {
   worksheet: Worksheet;
@@ -62,6 +69,14 @@ export const api = {
     call<{ branches: string[]; current: string }>("POST", sheetPath(ws, "/builds"), { action: "targets", snapshotId }),
   buildProgress: (ws: WorksheetRef, snapshotId: string, target: string) =>
     call<BuildProgress>("POST", sheetPath(ws, "/builds"), { action: "progress", snapshotId, target }),
+  discussion: (ws: WorksheetRef, build: BuildRef, limit: number) =>
+    call<Discussion>("POST", sheetPath(ws, "/builds"), { action: "discussion", ...build, limit }),
+  decision: (ws: WorksheetRef, build: BuildRef, messageId: number) =>
+    call<{ source: BuildSource; prompt: string }>("POST", sheetPath(ws, "/builds"), { action: "decision", ...build, messageId }),
+  propose: (ws: WorksheetRef, build: BuildRef, source: BuildSource, prompt: string) =>
+    call<{ branchId: string; created: boolean }>("POST", sheetPath(ws, "/builds"), {
+      action: "propose", ...build, messageId: source.messageId, fingerprint: source.fingerprint, prompt,
+    }),
   publicationStatus: (ws: WorksheetRef, snapshotId: string, target: string) =>
     call<{ dir: string; commit: string; snapshot: { number: number; id: string; legacy: boolean } | null; filed: string[] }>(
       "POST", sheetPath(ws, "/builds"), { action: "status", snapshotId, target }),

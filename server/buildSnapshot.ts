@@ -15,18 +15,6 @@ export function publicationDir(ws: Worksheet, snap: Snapshot) {
   return /^specs\/[a-z0-9][a-z0-9-]*$/.test(ws.exportDir) ? ws.exportDir : defaultExportDir(ws.title);
 }
 
-export function pinTicket(body: string, commit: string) {
-  const heading = "## Snapshot files";
-  const at = body.lastIndexOf(heading);
-  if (at < 0) throw new Error("Missing snapshot references. Refresh the review.");
-  const instruction = [
-    heading, "",
-    `Autospec-Spec-Commit: ${commit}`,
-    `Read each path below at this exact revision with \`git show ${commit}:<path>\`, even if the branch has a newer specification.`,
-  ].join("\n");
-  return body.slice(0, at) + instruction + body.slice(at + heading.length);
-}
-
 export function relevantWireframes(snap: Snapshot, docKey: string, keys: string[]) {
   const doc = snap.requirements.find((d) => d.key === docKey);
   if (!doc) return [];
@@ -48,7 +36,7 @@ export function ticketFiles(snap: Snapshot, dir: string, keys: string[]) {
     if (docs.has(doc.key) || doc.supports.some((key) => docs.has(key))) paths.push(`architecture/${doc.key}.md`);
   }
   return [
-    "Read the relevant files below from this snapshot. Requirements and active ADRs govern the work.",
+    `The linked files are the specification for snapshot ${snap.number}. Requirements and active ADRs govern the work.`,
     ...(paths.some((p) => p.endsWith(".html")) ? ["Inspect the linked wireframes and check the implemented UI against the illustrated states and interactions."] : []),
     ...paths.map((p) => `- \`${dir}/${p}\``),
   ];
@@ -57,6 +45,13 @@ export function ticketFiles(snap: Snapshot, dir: string, keys: string[]) {
 type Publication = Pick<BuildReview, "commit" | "target" | "publication">;
 const manifestName = ".autospec.json";
 const managedPath = /^(README\.md|(?:requirements|architecture)\/[a-z0-9][a-z0-9-]*\.md|wireframes\/[a-z0-9][a-z0-9-]*\.html)$/;
+
+/** Exclude prior publications from implementation searches, keeping unrelated files readable. */
+export function isPublishedSpec(dir: string, path: string) {
+  if (!path.startsWith(dir + "/")) return false;
+  const name = path.slice(dir.length + 1);
+  return managedPath.test(name) || name === manifestName || name === MANIFEST || name.startsWith("snapshots/");
+}
 
 async function previousPublication(ws: Worksheet, dir: string, commit: string, features: FeatureSummary[]) {
   const git = (...args: string[]) => gitCommand(ws.folder, args);

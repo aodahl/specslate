@@ -71,7 +71,7 @@ export function ChatPanel({
           </div>
         )}
         {rounds.map((round) => (
-          <RoundTranscript key={round.id} round={round} />
+          <RoundTranscript key={round.id} round={round} mergedInto={branch?.mergedInto && branchOf(worksheet, branch.mergedInto)?.name} />
         ))}
         {running &&
           (working ? (
@@ -249,10 +249,17 @@ function BranchBar({
   );
 }
 
-function RoundTranscript({ round }: { round: Round }) {
+function RoundTranscript({ round, mergedInto }: { round: Round; mergedInto?: string }) {
   return (
     <section className="round">
       <div className="round-label">Round {round.number}</div>
+      {round.buildSource && <div className="build-intro small-text">
+        <b>Autobuild proposal · {round.buildSource.ticketId}</b>
+        <div>{round.buildSource.slug} · #{round.buildSource.messageId} · {round.buildSource.author}</div>
+        {round.buildSource.specCommit && <div>Spec on {round.buildSource.target} · <code title={round.buildSource.specCommit}>{round.buildSource.specCommit.slice(0, 10)}</code></div>}
+        {mergedInto ? <p>Merged into {mergedInto}.</p> :
+          <p>Review the changes here, then switch to the destination branch and choose Merge to accept them.</p>}
+      </div>}
       {round.messages.map((m, i) => (
         <div
           key={i}

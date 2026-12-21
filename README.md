@@ -21,7 +21,7 @@ Choose **System**, **Light** or **Dark** in either page header. Autospec remembe
 
 ## Project folders
 
-Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/git` by default), **Other folder…** to type any absolute path, or **New folder…** to make an empty project folder in `AUTOSPEC_ROOT`. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose. To delete a feature, use **Delete** next to it in the list and confirm. Its worksheet is removed for good; files you exported from it stay.
+Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/Projects` by default), **Other folder…** to type any absolute path, or **New folder…** to make an empty project folder in `AUTOSPEC_ROOT`. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose. To delete a feature, use **Delete** next to it in the list and confirm. Its worksheet is removed for good; files you exported from it stay.
 
 - **Worksheets are saved in it**, one JSON file each in `.autospec/worksheets/`, meant to be committed with the repo. A file holds the whole worksheet: the chat, questions, decisions, every branch and snapshot with its documents and wireframe HTML. Opening a cloned repo shows the worksheets saved in it. Each branch has its own agent conversation, which can only be continued on the machine where it was started; elsewhere, the next round starts a new conversation from the branch's latest snapshot. Worksheets saved by an earlier autospec open with their rounds on the main branch.
 
@@ -71,8 +71,8 @@ Choose **Prepare build** on a completed snapshot. You can use an earlier snapsho
 
 1. Open the root of a Git repository with a commit and a [local Autobuild 2.x board](https://www.autobuild.run/docs/getting-started/). Initialize the board with `ab init` in that repository if needed. Make the trusted `ab` executable available on the Autospec server's PATH, or point `AUTOSPEC_AB` at its absolute path, such as the project's `node_modules/.bin/ab`. Autospec never starts the Autobuild supervisor.
 2. Choose a local Git branch and click **Review changes**. This uses a separate Claude session. It reads the selected commit, criteria, active architecture decisions, wireframe context, linked documents, decisions from the snapshot's ancestry and board tickets on that target. Uncommitted changes and raw chat are excluded. Review relies on code inspection. It does not run the project's tests.
-3. Check coverage, open questions and proposed ticket bodies. Existing work can be preserved or linked to a ticket. If a criterion or its architecture changed while an earlier ticket is open, reconcile it in Autobuild before requesting another review. Removed requirements are flagged for discussion. To specify a removal, describe the expected new behavior in a follow-up round.
-4. Select tickets and click **Commit snapshot and file in triage**. Autospec commits the snapshot locally before creating tickets. Selecting a dependent also selects its prerequisites. Autospec files them first and sets Autobuild blockers. Tickets stay in triage until you mark them ready in Autobuild. Only local ticket sources are supported.
+3. Check coverage, open questions and proposed ticket bodies. Existing work can be preserved or linked to a ticket. For an earlier ticket with changed scope, inspect the proposed revision or resolve the flagged conflict in Autobuild. Removed requirements are flagged for discussion. To specify a removal, describe the expected new behavior in a follow-up round.
+4. Select the changes to apply. The submit button shows which operations will run. Autospec publishes the snapshot locally before writing tickets. Selecting a dependent also selects its proposed prerequisites. New tickets start in triage. Only local ticket sources are supported.
 
 Each ticket includes the relevant paths under `specs/<feature>/` and the full specification commit. Retrieve an earlier file with `git show <commit>:specs/<feature>/README.md`. The original code review commit is recorded separately. No raw chat or unrelated edits enter the publication commit. Autospec never pushes. A branch checked out in another worktree must be released there first.
 
@@ -80,11 +80,19 @@ Preparing a review alone leaves Git untouched. Reusing a snapshot with identical
 
 Reopen the same snapshot and Git target to see the saved review and filed IDs. If filing was interrupted, select the remaining tickets again. Autospec checks the ticket references before retrying. If the commit or board changed, refresh the review. Reviews and receipts are local to this machine in `~/.autospec/builds/` and are separate from worksheet exports. Deleting a worksheet leaves the local reviews and board tickets intact.
 
+### Revising filed tickets
+
+To check filed tickets, use **Prepare build → Review changes**. Even on the same snapshot, a review can propose corrections for conflicting instructions, incorrect publication references or missing wireframe links. Use **Refresh review** if the snapshot already has a review. Expand **Compare title and body** on a proposed revision to inspect additions and deletions. Select the revisions and any new tickets you want, then check the counts before submitting. An updated ticket keeps its ID, target, status, labels, priority, assignees and blockers. Its references point to the newly published spec commit.
+
+Only unstarted **triage** or **icebox** tickets matching an earlier local filing on the same design lineage and Git target are eligible. A changed ticket body or title, ambiguous ownership, a build attempt or removal of all its work calls for manual review. Make dependency changes in Autobuild. Autospec never closes a ticket automatically.
+
+Avoid editing or starting the selected tickets during submission. The CLI updates tickets one at a time and has no conditional write. After interruption, reopen the saved review and retry before preparing another review.
+
 ### Architecture changes
 
 A replacement ADR records the previous document key and ADR ID and explains why that choice no longer fits. Each link needs its own reason. Autospec derives the previous record's superseded status for that snapshot. Older worksheets with explanations in prose still open. Only structured links automatically retire a decision from build reviews.
 
-For design details and the proposed follow-up workflow, see [Autobuild integration](docs/autobuild.md).
+For design details and the follow-up workflow, see [Autobuild integration](docs/autobuild.md).
 
 ## Tracking builds
 
@@ -98,6 +106,15 @@ Expand a ticket’s filed scope or verification receipt for details. Filter **Im
 - **Recheck** flags changed scope, missing or conflicting records, inconclusive checks or later edits to implementation files. It can flag legitimate follow-up changes. Changes in other files can also affect behavior.
 
 Build checks alone cannot verify individual acceptance criteria. Prepare build uses these findings to guide a fresh inspection. No submission or publication is triggered by tracking.
+
+## Bringing an Autobuild decision into the spec
+
+1. In **Builds**, expand **Build discussion** under a build attempt. Tickets still in triage have no build conversation yet.
+2. Choose **Propose spec update** on a message. A threaded reply includes the original question when available. Edit the decision and its rationale, removing secrets and irrelevant details.
+3. Choose **Start proposal round** to send the reviewed text to Claude and save it in the worksheet. Autospec opens a separate design branch from the snapshot used by the build, even if the design has advanced. Opening the same message again takes you back to its proposal.
+4. Answer any questions and review the document and wireframe changes. To accept, switch to the destination design branch and choose **Merge…**. To leave the design unchanged, leave the proposal unmerged.
+
+The round links back to its source build and message. Publishing and ticket filing remain separate actions. Answer the builder and reconcile any outstanding work in Autobuild.
 
 ## History and branches
 
@@ -130,7 +147,7 @@ Every document and wireframe can show what changed since the snapshot before it.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `AUTOSPEC_ROOT` | `~/git` | The folder whose subfolders the start page offers |
+| `AUTOSPEC_ROOT` | `~/Projects` | The folder whose subfolders the start page offers |
 | `AUTOSPEC_FOLDER` | none | The folder selected by default for new worksheets |
 | `AUTOSPEC_AB` | `ab` | Path to a trusted Autobuild 2.x CLI for local ticket handoffs |
 | `AUTOSPEC_MODEL` | `claude-opus-5-5` | Agent model |

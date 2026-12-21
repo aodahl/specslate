@@ -116,7 +116,8 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
           </span>
           <span className="grow" />
           {view.running && <span className="status-working">Agent working…</span>}
-          {head && <BuildTracker key={ws.id} ws={ws} head={head} selection={tracking} select={setTracking} />}
+          {head && <BuildTracker key={ws.id} ws={ws} head={head} selection={tracking} select={setTracking}
+            openBranch={(id) => { setBranch(id); setTracking(null); setShowChat(true); }} />}
           <ThemeSelector />
           <button className="secondary small narrow-only chat-toggle" onClick={() => setShowChat((v) => !v)} aria-pressed={showChat}>
             {showChat ? "Worksheet" : "Chat"}

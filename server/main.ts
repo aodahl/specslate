@@ -27,7 +27,7 @@ const PORT = Number(process.env.PORT ?? 8795);
 const production = process.env.NODE_ENV === "production";
 const config = {
   /** The folder whose subfolders the Home page offers. */
-  root: expandHome(process.env.AUTOSPEC_ROOT || join(homedir(), "git")),
+  root: expandHome(process.env.AUTOSPEC_ROOT || join(homedir(), "Projects")),
   /** The folder selected by default for new worksheets, if any. */
   defaultFolder: process.env.AUTOSPEC_FOLDER ? expandHome(process.env.AUTOSPEC_FOLDER) : "",
 };
@@ -253,12 +253,30 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (sub === "/builds" && method === "POST") {
     if (req.headers["content-type"]?.split(";")[0] !== "application/json" || req.headers["sec-fetch-site"] === "cross-site")
       throw new HttpError(403, "Build requests must come from Autospec.");
-    const b = await body<{ action?: string; snapshotId?: string; target?: string; commit?: string; reviewId?: string; selected?: string[] }>(req);
+    const b = await body<{
+      action?: string; snapshotId?: string; target?: string; commit?: string; reviewId?: string; selected?: string[];
+      ticketId?: string; buildId?: string; limit?: number; messageId?: number; fingerprint?: string; prompt?: string;
+    }>(req);
     const snap = ws.snapshots.find((s) => s.id === b.snapshotId);
     if (!snap) throw new HttpError(404, "No such snapshot.");
     try {
       if (b.action === "targets") return send(res, 200, await targets(ws.folder));
       const target = str(b.target, "A target branch", 1024);
+      if (b.action === "discussion" || b.action === "decision" || b.action === "propose") {
+        const ticketId = str(b.ticketId, "A ticket ID", 128);
+        const buildId = str(b.buildId, "A build ID", 128);
+        if (b.action === "discussion") {
+          const limit = b.limit ?? 30;
+          if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000) throw new HttpError(400, "Invalid message limit.");
+          return send(res, 200, await builds.discussion(ws, snap, target, ticketId, buildId, limit));
+        }
+        if (!b.messageId || !Number.isSafeInteger(b.messageId) || b.messageId < 1) throw new HttpError(400, "Invalid message ID.");
+        const decision = await builds.decision(ws, snap, target, ticketId, buildId, b.messageId);
+        if (b.action === "decision") return send(res, 200, decision);
+        if (decision.source.fingerprint !== b.fingerprint) throw new HttpError(409, "The source changed. Review the build message again.");
+        const result = await agent.propose(id, decision.source, str(b.prompt, "A reviewed decision"));
+        return send(res, result.created ? 202 : 200, result);
+      }
       if (b.action === "progress") return send(res, 200, await builds.track(ws, snap, target));
       if (b.action === "status") return send(res, 200, await builds.status(ws, snap, target));
       if (b.action === "publish") {

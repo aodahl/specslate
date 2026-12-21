@@ -1,9 +1,30 @@
 import { useEffect, useRef, useState } from "react";
-import { filingOrder, type BuildReview } from "../../shared/build.ts";
+import { diffWords } from "../../shared/textDiff.ts";
+import { filingOrder, pinTicket, type BuildTicket, type BuildReview } from "../../shared/build.ts";
 import type { Worksheet } from "../../shared/model.ts";
 import { api } from "./api.ts";
 
 const labels = { preserve: "Preserve", create: "Create", change: "Change", covered: "On board", question: "Needs input", defer: "Deferred" };
+
+function TicketChanges({ ticket, pinned }: { ticket: BuildTicket; pinned: boolean }) {
+  const [open, setOpen] = useState(false);
+  const before = ticket.revision!;
+  const body = pinned ? ticket.body : pinTicket(ticket.body, "<publication-commit>");
+  return <>
+    <div className="small-text">Previously filed from snapshot {before.snapshot} · Keeps {before.status} status and existing dependencies</div>
+    {ticket.corrections?.map((reason, i) => <p className="small-text" key={i}>{reason}</p>)}
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Compare title and body · {before.id}</summary>
+      {open && <>
+        {!pinned && <p className="muted small-text">The publication commit will be filled in when you submit.</p>}
+        <pre>{diffWords(before.title + "\n\n" + before.body, ticket.title + "\n\n" + body).map((part, i) =>
+          part.op === "del" ? <del key={i} className="sg-del">{part.text}</del>
+            : part.op === "ins" ? <ins key={i} className="sg-ins">{part.text}</ins>
+            : <span key={i}>{part.text}</span>)}</pre>
+      </>}
+    </details>
+  </>;
+}
 
 export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, onClose }: { ws: Worksheet; onTrack?: (target: string) => void; publishOnly?: boolean; onExport?: () => void; snapshotId: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -22,6 +43,11 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
   const tickets = review?.tickets ?? [];
   const filed = tickets.filter((t) => t.filed);
   const remaining = tickets.filter((t) => !t.filed);
+  const updates = remaining.filter((t) => t.revision);
+  const selectedUpdates = updates.filter((t) => selected.includes(t.key)).length;
+  const selectedNew = selected.length - selectedUpdates;
+  const applied = filed.filter((t) => t.revision).map((t) => t.filed);
+  const created = filed.filter((t) => !t.revision).map((t) => t.filed);
 
   useEffect(() => {
     const el = dialog.current!;
@@ -78,21 +104,37 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
   }
 
   async function run(submit: boolean) {
-    setBusy(submit ? "Publishing the snapshot and creating triage tickets…" : "Comparing the committed code, tests and local board. This may take a few minutes…");
+    setBusy(submit ? "Publishing the snapshot and applying selected tickets…" : "Comparing the committed code, tests and local board. This may take a few minutes…");
     setError("");
     try {
       const next = submit && review ? await api.submitBuild(ws, review, selected) : await api.prepareBuild(ws, snapshotId, target);
       setReview(next);
-      setStatus(await api.publicationStatus(ws, snapshotId, target));
       setSelected([]);
+      // A status refresh can fail after a successful write. Keep the confirmed receipts.
+      try {
+        setStatus(await api.publicationStatus(ws, snapshotId, target));
+      } catch (err) {
+        setStatus(null);
+        setError(`Could not refresh publication status. ${(err as Error).message}`);
+      }
     } catch (err) {
       setError((err as Error).message);
-      if (submit) {
-        // Some prerequisites may already have been filed.
-        const latest = await api.lastReview(ws, snapshotId, target).catch(() => null);
-        setReview(latest);
-        setStatus(await api.publicationStatus(ws, snapshotId, target).catch(() => null));
-        setSelected([]);
+      if (submit && review) {
+        // A partial write may have succeeded. Keep the user's selection only for the same proposal.
+        const [latest, publication] = await Promise.all([
+          api.lastReview(ws, snapshotId, target).catch(() => undefined),
+          api.publicationStatus(ws, snapshotId, target).catch(() => null),
+        ]);
+        setStatus(publication);
+        if (latest) {
+          setReview(latest);
+          if (latest.id === review.id) {
+            setSelected(selected.filter((key) => latest.tickets.some((t) => t.key === key && !t.filed)));
+          } else {
+            setSelected([]);
+            setError("A newer review replaced this one. Check the updated proposals and select the tickets again.");
+          }
+        }
       }
     } finally {
       setBusy("");
@@ -140,12 +182,12 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
           </div>
         )}
         {publishOnly && error && !target && onExport && <button onClick={onExport}>Export files without Git</button>}
-        {busy && <p role="status" className="status-working">{busy}</p>}
-        {error && <p className="error" role="alert">{error}</p>}
+        {busy && !review && <p role="status" className="status-working">{busy}</p>}
+        {error && !review && <p className="error" role="alert">{error}</p>}
         {!publishOnly && !review && !busy && !error && (
           <div className="build-intro">
             <h3>Find the work that remains</h3>
-            <p>Claude will compare this snapshot with the selected commit and the board’s tickets. Uncommitted files are excluded. Reviewing makes no Git changes. Submitting tickets commits the full snapshot locally to the selected branch.</p>
+            <p>Claude will compare this snapshot with the selected commit and the board’s tickets. Uncommitted files are excluded. Reviews can correct conflicting instructions and outdated references on unstarted tickets even when this snapshot is unchanged. Reviewing leaves Git and Autobuild unchanged. Submitting tickets commits the full snapshot locally to the selected branch.</p>
             <p className="muted">Requires an initialized local Autobuild 2.x board.</p>
           </div>
         )}
@@ -166,10 +208,12 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
                 {review.removed.map((r) => <p key={r.key}><b>{r.key}</b> {r.text}</p>)}
               </details>
             )}
+            {review.revisionNotes?.map((note) => <p className="build-warning" key={note}>{note}</p>)}
+            {!!updates.length && <p className="build-intro">{updates.length} to revise · {remaining.length - updates.length} to create. Compare each revision below before applying it.</p>}
             <h3>Coverage · {review.checks.length}</h3>
             {review.checks.map((c) => (
               <div className="build-check" key={c.key}>
-                <span className={`build-action ${c.action}`}>{labels[c.action]} {c.owner ?? c.existing}</span>
+                <span className={`build-action ${c.action}`}>{labels[c.action]} {tickets.find((t) => t.key === c.owner)?.revision?.id ?? c.owner ?? c.existing}</span>
                 <div><b>{c.key}</b> · {c.text}<div className="muted">{c.evidence}</div></div>
               </div>
             ))}
@@ -181,18 +225,19 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
                 </button>
               )}
             </div>
-            {!tickets.length && <p>No new tickets proposed. Check any open questions above.</p>}
+            {!tickets.length && <p>No ticket changes proposed. Check any open questions above.</p>}
             {!!remaining.length && <p className="muted">Selecting a ticket includes its prerequisites. Deselecting a prerequisite clears its dependents.</p>}
             {tickets.map((t) => (
               <section key={t.ref} className="build-ticket">
                 <label className="row">
                   <input type="checkbox" checked={!!t.filed || selected.includes(t.key)} disabled={!!busy || !!t.filed} onChange={(e) => toggle(t.key, e.target.checked)} />
-                  <b className="grow">{t.key} · {t.title}</b>
-                  {t.filed && <strong>Filed · {t.filed}</strong>}
+                  <b className="grow">{t.revision ? `${t.filed ? "Revised" : "Revise"} ${t.revision.id}` : `${t.filed ? "Created" : "Create"} ${t.key}`} · {t.title}</b>
+                  {t.filed && !t.revision && <strong>Filed · {t.filed}</strong>}
                 </label>
-                {!!(t.dependsOn.length || t.blockers.length) && <p>Blocked by {[...t.dependsOn, ...t.blockers].join(", ")}</p>}
+                {!!(t.dependsOn.length || t.blockers.length) && <p>Depends on {[...new Set([...t.blockers, ...t.dependsOn.map((key) => tickets.find((dep) => dep.key === key)?.revision?.id ?? key)])].join(", ")}</p>}
+                {t.revision && <TicketChanges ticket={t} pinned={!!review.publication?.commit} />}
                 <details>
-                  <summary>Ticket body</summary>
+                  <summary>{t.revision && !t.filed ? "Proposed ticket body" : "Ticket body"}</summary>
                   <pre>{t.body}</pre>
                 </details>
                 {!!t.decisionIds.length && (
@@ -214,12 +259,16 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
       </footer>}
       {review && (
         <footer className="row">
-          <span className="muted grow" aria-live="polite">{filed.length ? `Filed ${filed.map((t) => t.filed).join(", ")}. ` : ""}Manage ticket status in Autobuild.</span>
+          {busy && <span className="build-notice status-working" role="status">{busy}</span>}
+          {error && <span className="build-notice error" role="alert">{error}</span>}
+          <span className="muted grow" aria-live="polite">{created.length ? `Filed ${created.join(", ")}. ` : ""}{applied.length ? `Revised ${applied.join(", ")}. ` : ""}Manage ticket status in Autobuild.</span>
           {!!remaining.length && review.publication?.stable && (
             <>
-              {!review.publication.commit && <span className="build-notice">Submitting commits all snapshot documents and wireframes to local <b>{review.target}</b> unless already present. Each ticket will pin the exact Git commit. Nothing is pushed.</span>}
+              {!busy && !error && !review.publication.commit && <span className="build-notice">Submitting commits all snapshot documents and wireframes to local <b>{review.target}</b> unless already present. Each ticket will pin the exact Git commit. Nothing is pushed.</span>}
               <button disabled={!!busy || !selected.length} onClick={() => run(true)}>
-                {review.publication.commit ? "Create selected tickets in triage" : "Commit snapshot and file in triage"} ({selected.length})
+                {updates.length ? [
+                  selectedUpdates && `Revise ${selectedUpdates}`, selectedNew && `Create ${selectedNew} in triage`,
+                ].filter(Boolean).join(" · ") || "Apply selected tickets" : `${review.publication.commit ? "Create selected tickets in triage" : "Commit snapshot and file in triage"} (${selected.length})`}
               </button>
             </>
           )}

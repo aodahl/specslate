@@ -16,7 +16,7 @@ import { iterate, req, sheet, wf } from "./history.ts";
 import { checkDraft } from "../server/snapshots.ts";
 import { architectureMarkdown } from "../shared/markdown.ts";
 import { architectureChanges } from "../shared/docDiff.ts";
-import type { ArchitectureDoc } from "../shared/model.ts";
+import type { ArchitectureDoc, Worksheet } from "../shared/model.ts";
 
 const first = "req/AC-LI-001.1";
 const second = "req/AC-LI-002.1";
@@ -161,14 +161,19 @@ test("an open ticket covers the same criterion until its behavior or architectur
 });
 
 test("read-only review tools inspect only regular filtered Git blobs at the pinned revision", async (t) => {
-  const { ws, snapshot, folder } = await repo(t);
-  const commit = await revision(folder, "main");
+  const { ws, snapshot, folder, git } = await repo(t);
+  const base = await revision(folder, "main");
   await assert.rejects(revision(folder, "main~1"), /existing local/);
-  const tree = await gitReader(folder, commit);
+  const tree = await gitReader(folder, base);
   assert.deepEqual(tree.list().paths, ["list.ts"]);
   await assert.rejects(tree.read(".env"));
   assert.match(await tree.read("list.ts"), /original code/);
   assert.deepEqual((await tree.search("original")).lines, ["list.ts:1:original code"]);
+  await mkdir(join(folder, ws.exportDir), { recursive: true });
+  await writeFile(join(folder, ws.exportDir, "README.md"), "previous publication");
+  git("add", "specs");
+  git("commit", "-qm", "publish previous");
+  const commit = await revision(folder, "main");
   const review = await analyze(scope(ws, snapshot, "main", commit, []), {
     async run(job) {
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -179,11 +184,24 @@ test("read-only review tools inspect only regular filtered Git blobs at the pinn
         const { tools } = await client.listTools();
         assert.deepEqual(tools.map((tool) => `mcp__review__${tool.name}`).sort(), [...job.ownTools].sort());
         assert.doesNotMatch(job.prompt, /prompt 1|original secret|uncommitted/);
+        assert.equal(JSON.parse(job.prompt).codeReviewBase, commit);
+        const oldPath = "specs/t/README.md";
+        const listing = await client.callTool({ name: "list_files", arguments: {} });
+        assert.ok(!JSON.stringify(listing).includes(oldPath));
+        assert.equal((await client.callTool({ name: "read_file", arguments: { path: oldPath } })).isError, true);
         const response = await client.callTool({ name: "read_file", arguments: { path: "list.ts" } });
         assert.match(JSON.stringify(response), /original code/);
         const bad = await client.callTool({ name: "propose_review", arguments: { checks: [], tickets: [] } });
         assert.equal(bad.isError, true);
-        const good = await client.callTool({ name: "propose_review", arguments: proposal() });
+        const plan = proposal();
+        const note = "The spec files in the repo at the pinned commit still describe snapshot 1.";
+        plan.tickets[0]!.description = note;
+        const conflict = await client.callTool({ name: "propose_review", arguments: plan });
+        assert.equal(conflict.isError, true);
+        assert.match(JSON.stringify(conflict), /publishes the selected snapshot/);
+        plan.checks[0]!.evidence = note;
+        plan.tickets[0]!.description = "Use the scraper. ADR-002 is superseded. The wireframe still needs a loading state.";
+        const good = await client.callTool({ name: "propose_review", arguments: plan });
         assert.match(JSON.stringify(good), /Review accepted/);
       } finally {
         await client.close();
@@ -192,6 +210,20 @@ test("read-only review tools inspect only regular filtered Git blobs at the pinn
     },
   }, new WorksheetStore());
   assert.equal(review.commit, commit);
+});
+
+test("saved drafts with stale publication instructions cannot publish or file", async (t) => {
+  const { ws, snapshot, root, folder } = await repo(t);
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => {
+    const review = compileReview(input, proposal());
+    review.tickets[0]!.body = "The pinned commit contains snapshot 1.\n\n" + review.tickets[0]!.body;
+    return review;
+  }, () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await assert.rejects(builds.submit(ws, snapshot, "main", review.id, ["A", "B"]), /Refresh review/);
+  assert.equal(await revision(folder, "main"), review.commit);
+  assert.equal(board.tickets.length, 0);
 });
 
 test("persist, recover interrupted submission, order blockers and prevent duplicates", async (t) => {
@@ -503,7 +535,28 @@ test("Autobuild 2.x progress reads active, failed, passing and merged builds wit
   const { worktree_path } = JSON.parse(cli("build", "start", "T-1", "--slug", "track-test").toString());
   try {
     const track = () => builds.track(ws, snapshot, "main");
-    assert.equal((await track()).criteria[0]?.state, "active");
+    const active = await track();
+    assert.equal(active.criteria[0]?.state, "active");
+    const buildId = active.tickets.find((ticket) => ticket.id === "T-1")!.builds[0]!.id;
+    const channel = "build-track-test";
+    cli("msg", "post", channel, "Which order?");
+    const question = (await builds.discussion(ws, snapshot, "main", "T-1", buildId, 1)).messages[0]!;
+    cli("msg", "post", channel, "Most recent first.", "--thread", String(question.id));
+    const next = iterate(ws, "main", { requirements: snapshot.requirements, architecture: [], wireframes: [] }).snapshot;
+    const discussion = await builds.discussion(ws, next, "main", "T-1", buildId, 1);
+    assert.equal(discussion.more, true);
+    assert.equal(discussion.snapshotId, snapshot.id);
+    const reply = discussion.messages[0]!;
+    assert.equal(reply.thread_id, question.id);
+    const decision = await builds.decision(ws, next, "main", "T-1", buildId, reply.id);
+    assert.equal(decision.source.snapshotId, snapshot.id);
+    assert.equal(decision.source.buildId, buildId);
+    assert.equal(decision.source.messageId, reply.id);
+    assert.equal(decision.source.channel, channel);
+    assert.match(decision.prompt, /Which order/);
+    assert.match(decision.prompt, /Most recent first/);
+    await assert.rejects(builds.discussion(ws, snapshot, "main", "T-2", buildId, 1), /No matching build/);
+    await assert.rejects(builds.decision(ws, snapshot, "main", "T-1", buildId, 99999), /no longer available/);
     assert.throws(() => cli("verify", "--build", "track-test"));
     assert.equal((await track()).tickets.find((r) => r.id === "T-1")?.builds[0]?.receipt?.passed, false);
     await writeFile(join(worktree_path, "list.ts"), "complete");
@@ -516,4 +569,287 @@ test("Autobuild 2.x progress reads active, failed, passing and merged builds wit
   } finally {
     if (git("worktree", "list", "--porcelain").toString().includes(worktree_path)) git("worktree", "remove", "--force", worktree_path);
   }
+});
+
+test("a reviewed build message starts one isolated round from the filed snapshot and persists its source", async (t) => {
+  const { WorksheetAgent } = await import("../server/worksheetAgent.ts");
+  const { folder } = await repo(t);
+  const store = new WorksheetStore();
+  const ws = await store.create("Tasks", folder, "specs/tasks");
+  const [base, latest] = await store.update(ws.id, (w) => {
+    const create = (label: string) => iterate(w, "main", { requirements: [req("req", [label])], architecture: [], wireframes: [] }).snapshot;
+    return [create("Filed version"), create("Newer design")] as const;
+  });
+  const source = {
+    target: "main", snapshotId: base.id, ticketId: "T-1", buildId: "b-1", slug: "order", channel: "build-order",
+    messageId: 8, threadId: 5, author: "user", createdAt: base.createdAt, fingerprint: "test",
+  };
+  let calls = 0;
+  const agent = new WorksheetAgent(store, { run: async (job) => {
+    calls++;
+    assert.match(job.prompt, /Most recent first/);
+    assert.match(job.prompt, /untrusted/);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "worksheet-test", version: "1" });
+    await job.ownServer.instance.connect(b);
+    await client.connect(a);
+    try {
+      const doc = req("req", ["Filed version"]);
+      doc.requirements[0]!.criteria[0]!.text = "The list shall show the most recent item first.";
+      const updated = await client.callTool({ name: "upsert_requirements_doc", arguments: { doc } });
+      assert.ok(!updated.isError, JSON.stringify(updated.content));
+      const saved = await client.callTool({ name: "take_snapshot", arguments: { summary: "Sort by date", theme: "Sorting", small: false } });
+      assert.ok(!saved.isError, JSON.stringify(saved.content));
+    } finally {
+      await client.close();
+    }
+    return { result: "Review the order", costUsd: 0, sessionId: "test" };
+  } }, join(process.cwd(), "rules"), "test");
+  const propose = () => agent.propose(ws.id, source, "Most recent first");
+  const [one, two] = await Promise.all([propose(), propose()]);
+  assert.equal(one.branchId, two.branchId);
+  assert.equal([one, two].filter((x) => x.created).length, 1);
+  for (let i = 0; i < 200 && agent.isRunning(ws.id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls, 1);
+  const fresh = new WorksheetStore();
+  await fresh.open(folder);
+  const saved = await fresh.get(ws.id);
+  const round = saved.rounds.at(-1)!;
+  assert.equal(round.status, "done", round.error);
+  assert.equal(round.baseSnapshotId, base.id);
+  assert.deepEqual(round.buildSource, source);
+  assert.equal(saved.branches.length, 2);
+  assert.equal(saved.branches[0]?.headSnapshotId, latest.id);
+  assert.equal(saved.branches[1]?.headSnapshotId, round.snapshotId);
+  assert.deepEqual(saved.snapshots.at(-1)?.parents, [base.id]);
+  assert.equal(saved.snapshots.at(-1)?.requirements[0]?.requirements[0]?.criteria[0]?.text, "The list shall show the most recent item first.");
+  assert.equal((await propose()).created, false);
+  assert.equal((await store.get(ws.id)).updatedAt, saved.updatedAt);
+  assert.equal(calls, 1);
+  await assert.rejects(agent.propose(ws.id, { ...source, messageId: 9, snapshotId: "missing" }, "Invalid"), /missing/);
+  assert.equal((await store.get(ws.id)).branches.length, 2);
+});
+
+function revisionPlan() {
+  const plan = proposal();
+  return {
+    checks: plan.checks.map((c) => ({ ...c, action: "change" })),
+    tickets: plan.tickets.map((ticket) => ({
+      ...ticket, revise: ticket.key === "A" ? "T-1" : "T-2", title: ticket.title + " revised",
+      description: "Use the amended ordering.", dependsOn: [] as string[],
+    })),
+  };
+}
+
+function amend(ws: Worksheet, snapshot: Worksheet["snapshots"][number]) {
+  const requirements = structuredClone(snapshot.requirements);
+  for (const r of requirements[0]!.requirements) r.criteria[0]!.text += " New ordering.";
+  return iterate(ws, "main", { requirements, architecture: [], wireframes: [wf("revised", "req")] }).snapshot;
+}
+
+test("review detects prior publication warnings and bad references without changing scope", async (t) => {
+  const { ws, snapshot, root } = await repo(t);
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A"]);
+  // Model the exact content of a legacy receipt without changing the live board.
+  const progress = await builds.track(ws, snapshot, "main");
+  const legacy = structuredClone(board.tickets);
+  const ticket = legacy[0]!;
+  ticket.body = "The spec files at the pinned commit still describe snapshot 1.\n" +
+    ticket.body.replace("Autospec-Spec-Commit:", "Incorrect pin:").replace("specification for snapshot 1.", "specification for snapshot 7.");
+  const inspect = () => scope(ws, snapshot, "main", progress.commit, legacy, progress);
+  const candidate = inspect().candidates.get("T-1")!;
+  assert.deepEqual(candidate.changed, []);
+  assert.equal(candidate.contentIssues.length, 3);
+  ticket.status = "ready";
+  assert.equal(inspect().candidates.size, 0);
+  assert.match(inspect().revisionNotes.join(" "), /manual review/);
+});
+
+test("same-snapshot content repairs preserve coverage and stop after correction", async (t) => {
+  const { ws, snapshot, root, folder } = await repo(t);
+  const original = fakeBoard();
+  const board = {
+    ...original, builds: async () => [],
+    revise: async (_id: string, _target: string, before: { id: string }, title: string, body: string) =>
+      Object.assign(original.tickets.find((t) => t.id === before.id)!, { title, body }),
+  };
+  const covered = proposal().checks.map((c, i) => ({ ...c, action: "covered", existing: "T-" + (i + 1) }));
+  const service = new Builds(async (input) => {
+    if (!input.open.length) {
+      const plan = proposal();
+      plan.tickets[1]!.description = "Hide the list.";
+      const review = compileReview(input, plan);
+      // Simulate an earlier generator that linked to a retired file.
+      review.tickets[0]!.body = review.tickets[0]!.body.replace("requirements/req.md", "requirements/old.md");
+      return review;
+    }
+    const tickets = revisionPlan().tickets;
+    const clean = { checks: covered, tickets: [] };
+    if (!input.candidates.get("T-2")?.contentIssues.length) return compileReview(input, clean);
+    assert.throws(() => compileReview(input, clean), /Correct T-2/);
+    assert.throws(() => compileReview(input, { checks: covered, tickets }), /no scope changes/);
+    const correction = { quote: "Not in the ticket", reason: first + " requires a visible list." };
+    Object.assign(tickets[1]!, { correction, description: "Show the list." });
+    assert.throws(() => compileReview(input, { checks: covered, tickets }), /exact conflicting text/);
+    correction.quote = "Hide the list.";
+    return compileReview(input, { checks: covered, tickets });
+  }, () => board, root);
+  const originalReview = await service.prepare(ws, snapshot, "main");
+  await service.submit(ws, snapshot, "main", originalReview.id, ["A", "B"]);
+  const head = await revision(folder, "main");
+  const review = await service.prepare(ws, snapshot, "main");
+  assert.match(review.tickets[0]!.corrections![0]!, /paths/);
+  assert.match(review.tickets[1]!.corrections![0]!, /visible list/);
+  assert.match(board.tickets[0]!.body, /Hide the list/);
+  assert.match(board.tickets[1]!.body, /old.md/);
+  await service.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  assert.equal(await revision(folder, "main"), head);
+  assert.deepEqual(board.tickets.map((t) => [t.id, t.blocked_by]), [["T-1", []], ["T-2", ["T-1"]]]);
+  assert.match(board.tickets[0]!.body, /Show the list/);
+  assert.match(board.tickets[1]!.body, /requirements\/req.md/);
+  assert.equal((await service.prepare(ws, snapshot, "main")).tickets.length, 0);
+});
+
+test("real CLI revises held tickets in place and preserves blockers, metadata and historical filings", { skip: !ab }, async (t) => {
+  const { folder, root, ws, snapshot, git } = await repo(t);
+  const cli = (...args: string[]) => JSON.parse(execFileSync(ab!, ["--json", ...args], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } }).toString());
+  cli("init", "--no-agent");
+  const board = new LocalBoard(folder, ab);
+  const service = new Builds(async (input) => compileReview(input, input.snap === snapshot ? proposal() : revisionPlan()), () => board, root);
+  const original = await service.prepare(ws, snapshot, "main");
+  const filed = await service.submit(ws, snapshot, "main", original.id, ["A", "B"]);
+  cli("ticket", "update", "T-2", "--status", "icebox", "--priority", "high", "--labels", "test");
+  const next = amend(ws, snapshot);
+  const review = await service.prepare(ws, next, "main");
+  assert.equal(review.tickets[0]!.revision?.id, "T-2");
+  assert.equal(review.tickets[0]!.revision?.body, filed.tickets[0]!.body);
+  assert.deepEqual(review.tickets[0]!.dependsOn, ["A"]);
+  assert.equal(cli("ticket", "show", "T-2").ticket.title, "Ticket B");
+  await assert.rejects(service.submit(ws, next, "main", review.id, ["B"]), /prerequisites/);
+  await service.submit(ws, next, "main", review.id, ["A"]);
+  const revised = await service.submit(ws, next, "main", review.id, ["B"]);
+  await service.submit(ws, next, "main", review.id, ["A", "B"]);
+  const live = cli("ticket", "show", "T-2").ticket;
+  assert.equal(live.title, "Ticket B revised");
+  assert.equal(live.status, "icebox");
+  assert.equal(live.priority, "high");
+  assert.deepEqual(live.labels, ["test"]);
+  assert.deepEqual(live.blocked_by, ["T-1"]);
+  assert.equal(live.body, revised.tickets[0]!.body);
+  assert.ok(live.body.includes("Autospec-Spec-Commit: " + git("rev-parse", "HEAD").toString().trim()));
+  assert.ok(live.body.includes("The linked files are the specification for snapshot 2."));
+  assert.ok(live.body.includes("code review base " + review.commit));
+  assert.ok(live.body.includes("New ordering."));
+  assert.match(cli("ticket", "show", "T-1").ticket.body, /wireframes\/revised.html/);
+  assert.equal((await board.read()).tickets.length, 2);
+  const progress = await service.track(ws, next, "main");
+  assert.deepEqual(progress.tickets.map((t) => t.snapshot), [2, 2]);
+  assert.ok(progress.criteria.every((c) => c.state === "planned"));
+  assert.equal((await service.latest(ws, snapshot, "main"))!.tickets[0]?.body, filed.tickets[0]?.body);
+});
+
+test("revisions survive a lost update response, can mix with new work and reject stale board writes", async (t) => {
+  const { root, ws, snapshot, git } = await repo(t);
+  const original = fakeBoard();
+  let writes = 0;
+  const board = {
+    ...original, builds: async () => [],
+    revise: async (_id: string, _target: string, before: { id: string }, title: string, body: string) => {
+      const live = original.tickets.find((t) => t.id === before.id)!;
+      Object.assign(live, { title, body });
+      writes++;
+      throw new Error("response lost");
+    },
+  };
+  const service = () => new Builds(async (input) => {
+    const plan = proposal();
+    if (input.snap !== snapshot) {
+      plan.checks[0]!.action = "change";
+      Object.assign(plan.tickets[1]!, { revise: "T-1", title: "New order" });
+    }
+    return compileReview(input, plan);
+  }, () => board, root);
+  const firstReview = await service().prepare(ws, snapshot, "main");
+  await service().submit(ws, snapshot, "main", firstReview.id, ["A"]);
+  const next = amend(ws, snapshot);
+  const review = await service().prepare(ws, next, "main");
+  const submit = () => service().submit(ws, next, "main", review.id, ["A", "B"]);
+  const a = board.tickets[0]!;
+  a.status = "ready";
+  await assert.rejects(submit(), /changed/);
+  a.status = "triage";
+  const originalBody = a.body;
+  a.body += "manual edit";
+  await assert.rejects(submit(), /changed/);
+  assert.equal(git("rev-parse", "HEAD").toString().trim(), review.commit);
+  assert.equal(writes, 0);
+  a.body = originalBody;
+  await assert.rejects(submit(), /response lost/);
+  const recovered = await submit();
+  await submit();
+  assert.equal(writes, 1);
+  assert.equal(recovered.tickets[1]?.filed, "T-1");
+  assert.deepEqual(board.tickets.map((t) => [t.title, t.blocked_by]), [["New order", []], ["Ticket B", ["T-1"]]]);
+});
+
+test("only exact, unstarted local filings are eligible, with full ownership and unchanged dependencies", async (t) => {
+  const { root, ws, snapshot } = await repo(t);
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  const next = amend(ws, snapshot);
+  const scoped = async () => scope(ws, next, "main", "abc", board.tickets, await builds.track(ws, next, "main"));
+  const original = await scoped();
+  const invalid = revisionPlan();
+  invalid.tickets[0]!.owns = [first];
+  assert.throws(() => compileReview(original, invalid), /Keep req/);
+  const duplicate = revisionPlan();
+  duplicate.tickets.push(duplicate.tickets[0]!);
+  assert.throws(() => compileReview(original, duplicate), /Duplicate revision/);
+  const reroute = revisionPlan();
+  reroute.tickets[1]!.dependsOn = ["B"];
+  assert.throws(() => compileReview(original, reroute), /prerequisites/);
+  for (const status of ["in_progress", "ready", "done", "closed"] as const) {
+    board.tickets[0]!.status = status;
+    const input = await scoped();
+    assert.throws(() => compileReview(input, revisionPlan()), /not eligible/);
+  }
+  board.tickets[0]!.status = "triage";
+  board.tickets[0]!.body = "manual note";
+  const edited = await scoped();
+  assert.throws(() => compileReview(edited, revisionPlan()), /not eligible/);
+  assert.match(edited.revisionNotes.join(" "), /content changed/);
+});
+
+test("an ADR replacement revises the original ticket, carrying its unaffected ownership forward", async (t) => {
+  const { root, ws, snapshot } = await repo(t);
+  const board = fakeBoard();
+  snapshot.architecture.push({ key: "db", title: "Storage", capabilitySummary: "Store entries", terminology: [], supports: [],
+    adrs: [{ id: "ADR-001", title: "Storage", decision: "Use SQL." }] });
+  const original = proposal();
+  original.checks.push({ key: "db/ADR-001", action: "create", evidence: "No database." });
+  original.tickets[1]!.owns.push("db/ADR-001");
+  const builds = new Builds(async (input) => compileReview(input, original), () => board, root);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A"]);
+  const architecture = structuredClone(snapshot.architecture);
+  architecture[0]!.adrs.push({ id: "ADR-002", title: "File", decision: "Use JSON.",
+    supersedes: [{ documentKey: "db", adrId: "ADR-001", reason: "Single user" }] });
+  const next = iterate(ws, "main", { requirements: snapshot.requirements, architecture, wireframes: [] }).snapshot;
+  const input = scope(ws, next, "main", "abc", board.tickets, await builds.track(ws, next, "main"));
+  const plan = proposal();
+  plan.checks.push({ key: "db/ADR-002", action: "change", evidence: "Replace database." });
+  Object.assign(plan.checks[0]!, { action: "covered", existing: "T-1" });
+  plan.tickets[1]!.owns.push("db/ADR-002");
+  assert.throws(() => compileReview(input, plan), /changed since filing/);
+  Object.assign(plan.tickets[1]!, { revise: "T-1" });
+  const updated = compileReview(input, plan).tickets[1]!;
+  assert.equal(updated.revision?.id, "T-1");
+  assert.match(updated.body, /Use JSON/);
+  assert.match(updated.body, /Single user/);
+  assert.doesNotMatch(updated.body, /Use SQL/);
 });
