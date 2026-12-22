@@ -398,7 +398,7 @@ export function htmlVersion(html: string): string {
 }
 
 export function wireframeUrl(ws: WorksheetRef, roundId: string, key: string, html: string): string {
-  return `${sheetPath(ws, `/wireframes/${roundId}/${key}`)}&v=${htmlVersion(html)}`;
+  return `${sheetPath(ws, `/wireframes/${roundId}/${key}`)}?v=${htmlVersion(html)}`;
 }
 
 /** A live, scaled-down wireframe. The thumbnail can't be clicked into; clicking the card (see the canvas) opens the full, interactive one. */

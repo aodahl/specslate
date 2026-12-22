@@ -1,3 +1,4 @@
+import { openDatabase } from "../server/database.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,7 +8,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { gitReader, LocalBoard, revision, type BoardTicket } from "../server/autobuild.ts";
-import { Builds } from "../server/builds.ts";
+import { Builds, ReviewStore } from "../server/builds.ts";
 import { analyze, compileReview, scope } from "../server/buildReview.ts";
 import { WorksheetStore } from "../server/store.ts";
 import { exportSnapshot } from "../server/exporter.ts";
@@ -56,7 +57,9 @@ async function repo(t: TestContext) {
   git("add", ".");
   git("commit", "-qm", "base");
   await writeFile(join(folder, "list.ts"), "uncommitted");
-  return { root, ws, snapshot, git, folder };
+  const db = openDatabase(join(root, "reviews.db"));
+  t.after(() => db.close());
+  return { root, reviews: new ReviewStore(db), ws, snapshot, git, folder };
 }
 
 function fakeBoard() {
@@ -208,18 +211,18 @@ test("read-only review tools inspect only regular filtered Git blobs at the pinn
       }
       return { result: "", costUsd: 0, sessionId: "" };
     },
-  }, new WorksheetStore());
+  }, new WorksheetStore(folder, openDatabase(":memory:")));
   assert.equal(review.commit, commit);
 });
 
 test("saved drafts with stale publication instructions cannot publish or file", async (t) => {
-  const { ws, snapshot, root, folder } = await repo(t);
+  const { ws, snapshot, reviews, folder } = await repo(t);
   const board = fakeBoard();
   const builds = new Builds(async (input) => {
     const review = compileReview(input, proposal());
     review.tickets[0]!.body = "The pinned commit contains snapshot 1.\n\n" + review.tickets[0]!.body;
     return review;
-  }, () => board, root);
+  }, () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await assert.rejects(builds.submit(ws, snapshot, "main", review.id, ["A", "B"]), /Refresh review/);
   assert.equal(await revision(folder, "main"), review.commit);
@@ -227,9 +230,9 @@ test("saved drafts with stale publication instructions cannot publish or file", 
 });
 
 test("persist, recover interrupted submission, order blockers and prevent duplicates", async (t) => {
-  const { ws, snapshot, root } = await repo(t);
+  const { ws, snapshot, reviews } = await repo(t);
   const board = fakeBoard();
-  const service = () => new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const service = () => new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const builds = service();
   const review = await builds.prepare(ws, snapshot, "main");
   assert.equal(board.tickets.length, 0);
@@ -253,9 +256,9 @@ test("persist, recover interrupted submission, order blockers and prevent duplic
 });
 
 test("refuse stale reviews when the board, snapshot, or Git target has changed", async (t) => {
-  const { ws, snapshot, root, git } = await repo(t);
+  const { ws, snapshot, reviews, git } = await repo(t);
   const board = fakeBoard();
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   const submit = () => builds.submit(ws, snapshot, "main", review.id, ["A"]);
   await board.create("board", "main", "Other", "New ticket", []);
@@ -278,10 +281,10 @@ test("external ticket sources are refused before invoking any adapter", async (t
 
 const ab = process.env.AUTOSPEC_TEST_AB;
 test("Autobuild 2.x creates only triage tickets with exact bodies and native blockers", { skip: !ab }, async (t) => {
-  const { folder, ws, snapshot, root } = await repo(t);
+  const { folder, ws, snapshot, reviews } = await repo(t);
   execFileSync(ab!, ["init", "--no-agent", "--json"], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } });
   const board = new LocalBoard(folder, ab);
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   assert.equal((await board.read()).tickets.length, 0);
   const filed = await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
@@ -295,14 +298,14 @@ test("Autobuild 2.x creates only triage tickets with exact bodies and native blo
 });
 
 test("only submission commits a complete snapshot, with scoped links and no unrelated staged or working changes", async (t) => {
-  const { folder, root, ws, snapshot, git } = await repo(t);
+  const { folder, root, reviews, ws, snapshot, git } = await repo(t);
   snapshot.wireframes.push(wf("list", "req"), { ...wf("sort", "req"), covers: ["REQ-LI-002"] });
   snapshot.architecture.push({ key: "db", title: "Storage", capabilitySummary: "Store entries", terminology: [], supports: ["req"],
     adrs: [{ id: "ADR-001", title: "Storage", decision: "Use SQL." }] });
   const board = fakeBoard();
   const plan = proposal();
   plan.checks.push({ key: "db/ADR-001", action: "preserve", evidence: "SQL already in use." });
-  const service = new Builds(async (input) => compileReview(input, plan), () => board, root);
+  const service = new Builds(async (input) => compileReview(input, plan), () => board, reviews);
   git("add", "list.ts");
   await writeFile(join(folder, "list.ts"), "working changes");
   const before = git("status", "--porcelain").toString();
@@ -342,10 +345,10 @@ test("only submission commits a complete snapshot, with scoped links and no unre
 });
 
 test("an unchecked target receives the snapshot without switching the active checkout", async (t) => {
-  const { folder, ws, root, snapshot, git } = await repo(t);
+  const { folder, ws, reviews, snapshot, git } = await repo(t);
   git("branch", "release/test");
   const board = fakeBoard();
-  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await service.prepare(ws, snapshot, "release/test");
   await service.submit(ws, snapshot, "release/test", review.id, ["A"]);
   assert.equal(await revision(folder, "main"), review.commit);
@@ -355,9 +358,9 @@ test("an unchecked target receives the snapshot without switching the active che
 });
 
 test("refuse untracked paths, committed collisions and unsafe keys before filing", async (t) => {
-  const { folder, ws, root, snapshot, git } = await repo(t);
+  const { folder, ws, reviews, snapshot, git } = await repo(t);
   const board = fakeBoard();
-  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   let review = await service.prepare(ws, snapshot, "main");
   const path = join(folder, review.publication!.dir);
   await mkdir(path, { recursive: true });
@@ -376,9 +379,9 @@ test("refuse untracked paths, committed collisions and unsafe keys before filing
 });
 
 test("a restart between Git publication and recording the receipt reuses the journaled commit", async (t) => {
-  const { folder, ws, root, snapshot, git } = await repo(t);
+  const { folder, ws, reviews, snapshot, git } = await repo(t);
   const board = fakeBoard();
-  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const service = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await service.prepare(ws, snapshot, "main");
   let pending: string | undefined;
   const published = await publishSnapshot(ws, snapshot, review, undefined, async (sha) => { pending = sha; });
@@ -390,10 +393,10 @@ test("a restart between Git publication and recording the receipt reuses the jou
 });
 
 test("publishing a new design updates one folder while tickets retain the original revision", async (t) => {
-  const { folder, root, ws, snapshot, git } = await repo(t);
+  const { folder, reviews, ws, snapshot, git } = await repo(t);
   snapshot.wireframes.push(wf("list", "req"));
   const board = fakeBoard();
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const first = await builds.prepare(ws, snapshot, "main");
   assert.equal(first.publication!.dir, "specs/t");
   const filed = await builds.submit(ws, snapshot, "main", first.id, ["A"]);
@@ -407,7 +410,7 @@ test("publishing a new design updates one folder while tickets retain the origin
   git("add", "specs/t/notes.md");
   git("commit", "-qm", "notes");
   const other = { ...snapshot, id: "another-snapshot", number: 2, wireframes: [] };
-  const manual = new Builds(async () => assert.fail(), () => assert.fail(), root);
+  const manual = new Builds(async () => assert.fail(), () => assert.fail(), reviews);
   await assert.rejects(manual.publish(ws, other, "main", sha), /moved/);
   const head = await manual.publish(ws, other, "main", await revision(folder, "main"));
   assert.equal(await manual.publish(ws, other, "main", head), head);
@@ -422,8 +425,8 @@ test("publishing a new design updates one folder while tickets retain the origin
 });
 
 test("adopt an unchanged manual export and protect edited files and other worksheets", async (t) => {
-  const { folder, root, ws, snapshot, git } = await repo(t);
-  const builds = new Builds(async () => assert.fail(), () => assert.fail(), root);
+  const { folder, reviews, ws, snapshot, git } = await repo(t);
+  const builds = new Builds(async () => assert.fail(), () => assert.fail(), reviews);
   await exportSnapshot(ws, snapshot, ws.exportDir);
   git("add", "specs");
   git("commit", "-qm", "manual export");
@@ -442,9 +445,9 @@ test("adopt an unchanged manual export and protect edited files and other worksh
 });
 
 test("progress follows local filings through archived reviews and design changes", async (t) => {
-  const { ws, snapshot, root, git } = await repo(t);
+  const { ws, snapshot, reviews, git } = await repo(t);
   const board = fakeBoard();
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
   const [a, b] = board.tickets;
@@ -477,10 +480,10 @@ test("progress follows local filings through archived reviews and design changes
 });
 
 test("Git evidence separates the checked commit from a merge, catches stale receipts and reversions", async (t) => {
-  const { ws, snapshot, root, git, folder } = await repo(t);
+  const { ws, snapshot, reviews, git, folder } = await repo(t);
   const board = fakeBoard();
   const rows: import("../server/autobuild.ts").BoardBuild[] = [];
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => ({ ...board, builds: async () => rows }), root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => ({ ...board, builds: async () => rows }), reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await builds.submit(ws, snapshot, "main", review.id, ["A"]);
   const track = () => builds.track(ws, snapshot, "main");
@@ -520,14 +523,14 @@ test("Git evidence separates the checked commit from a merge, catches stale rece
 });
 
 test("Autobuild 2.x progress reads active, failed, passing and merged builds without a supervisor", { skip: !ab }, async (t) => {
-  const { ws, snapshot, root, git, folder } = await repo(t);
+  const { ws, snapshot, reviews, git, folder } = await repo(t);
   const cli = (...args: string[]) => execFileSync(ab!, ["--json", ...args], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } });
   cli("init", "--no-agent");
   const config = join(folder, ".autobuild/autobuild.toml");
   const original = await readFile(config, "utf8");
   const checks = (cmd: string) => writeFile(config, original.replace("commands = []", `commands = ["${cmd}"]`));
   await checks("grep complete list.ts");
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => new LocalBoard(folder, ab), root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => new LocalBoard(folder, ab), reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
   git("restore", "list.ts");
@@ -574,8 +577,8 @@ test("Autobuild 2.x progress reads active, failed, passing and merged builds wit
 test("a reviewed build message starts one isolated round from the filed snapshot and persists its source", async (t) => {
   const { WorksheetAgent } = await import("../server/worksheetAgent.ts");
   const { folder } = await repo(t);
-  const store = new WorksheetStore();
-  const ws = await store.create("Tasks", folder, "specs/tasks");
+  const store = new WorksheetStore(folder, openDatabase(":memory:"));
+  const ws = await store.create("Tasks", "specs/tasks");
   const [base, latest] = await store.update(ws.id, (w) => {
     const create = (label: string) => iterate(w, "main", { requirements: [req("req", [label])], architecture: [], wireframes: [] }).snapshot;
     return [create("Filed version"), create("Newer design")] as const;
@@ -611,8 +614,7 @@ test("a reviewed build message starts one isolated round from the filed snapshot
   assert.equal([one, two].filter((x) => x.created).length, 1);
   for (let i = 0; i < 200 && agent.isRunning(ws.id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(calls, 1);
-  const fresh = new WorksheetStore();
-  await fresh.open(folder);
+  const fresh = new WorksheetStore(folder, store.db);
   const saved = await fresh.get(ws.id);
   const round = saved.rounds.at(-1)!;
   assert.equal(round.status, "done", round.error);
@@ -648,9 +650,9 @@ function amend(ws: Worksheet, snapshot: Worksheet["snapshots"][number]) {
 }
 
 test("review detects prior publication warnings and bad references without changing scope", async (t) => {
-  const { ws, snapshot, root } = await repo(t);
+  const { ws, snapshot, reviews } = await repo(t);
   const board = fakeBoard();
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await builds.submit(ws, snapshot, "main", review.id, ["A"]);
   // Model the exact content of a legacy receipt without changing the live board.
@@ -669,7 +671,7 @@ test("review detects prior publication warnings and bad references without chang
 });
 
 test("same-snapshot content repairs preserve coverage and stop after correction", async (t) => {
-  const { ws, snapshot, root, folder } = await repo(t);
+  const { ws, snapshot, reviews, folder } = await repo(t);
   const original = fakeBoard();
   const board = {
     ...original, builds: async () => [],
@@ -696,7 +698,7 @@ test("same-snapshot content repairs preserve coverage and stop after correction"
     assert.throws(() => compileReview(input, { checks: covered, tickets }), /exact conflicting text/);
     correction.quote = "Hide the list.";
     return compileReview(input, { checks: covered, tickets });
-  }, () => board, root);
+  }, () => board, reviews);
   const originalReview = await service.prepare(ws, snapshot, "main");
   await service.submit(ws, snapshot, "main", originalReview.id, ["A", "B"]);
   const head = await revision(folder, "main");
@@ -714,11 +716,11 @@ test("same-snapshot content repairs preserve coverage and stop after correction"
 });
 
 test("real CLI revises held tickets in place and preserves blockers, metadata and historical filings", { skip: !ab }, async (t) => {
-  const { folder, root, ws, snapshot, git } = await repo(t);
+  const { folder, reviews, ws, snapshot, git } = await repo(t);
   const cli = (...args: string[]) => JSON.parse(execFileSync(ab!, ["--json", ...args], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } }).toString());
   cli("init", "--no-agent");
   const board = new LocalBoard(folder, ab);
-  const service = new Builds(async (input) => compileReview(input, input.snap === snapshot ? proposal() : revisionPlan()), () => board, root);
+  const service = new Builds(async (input) => compileReview(input, input.snap === snapshot ? proposal() : revisionPlan()), () => board, reviews);
   const original = await service.prepare(ws, snapshot, "main");
   const filed = await service.submit(ws, snapshot, "main", original.id, ["A", "B"]);
   cli("ticket", "update", "T-2", "--status", "icebox", "--priority", "high", "--labels", "test");
@@ -752,7 +754,7 @@ test("real CLI revises held tickets in place and preserves blockers, metadata an
 });
 
 test("revisions survive a lost update response, can mix with new work and reject stale board writes", async (t) => {
-  const { root, ws, snapshot, git } = await repo(t);
+  const { reviews, ws, snapshot, git } = await repo(t);
   const original = fakeBoard();
   let writes = 0;
   const board = {
@@ -771,7 +773,7 @@ test("revisions survive a lost update response, can mix with new work and reject
       Object.assign(plan.tickets[1]!, { revise: "T-1", title: "New order" });
     }
     return compileReview(input, plan);
-  }, () => board, root);
+  }, () => board, reviews);
   const firstReview = await service().prepare(ws, snapshot, "main");
   await service().submit(ws, snapshot, "main", firstReview.id, ["A"]);
   const next = amend(ws, snapshot);
@@ -796,9 +798,9 @@ test("revisions survive a lost update response, can mix with new work and reject
 });
 
 test("only exact, unstarted local filings are eligible, with full ownership and unchanged dependencies", async (t) => {
-  const { root, ws, snapshot } = await repo(t);
+  const { reviews, ws, snapshot } = await repo(t);
   const board = fakeBoard();
-  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
   const next = amend(ws, snapshot);
@@ -826,14 +828,14 @@ test("only exact, unstarted local filings are eligible, with full ownership and 
 });
 
 test("an ADR replacement revises the original ticket, carrying its unaffected ownership forward", async (t) => {
-  const { root, ws, snapshot } = await repo(t);
+  const { reviews, ws, snapshot } = await repo(t);
   const board = fakeBoard();
   snapshot.architecture.push({ key: "db", title: "Storage", capabilitySummary: "Store entries", terminology: [], supports: [],
     adrs: [{ id: "ADR-001", title: "Storage", decision: "Use SQL." }] });
   const original = proposal();
   original.checks.push({ key: "db/ADR-001", action: "create", evidence: "No database." });
   original.tickets[1]!.owns.push("db/ADR-001");
-  const builds = new Builds(async (input) => compileReview(input, original), () => board, root);
+  const builds = new Builds(async (input) => compileReview(input, original), () => board, reviews);
   const review = await builds.prepare(ws, snapshot, "main");
   await builds.submit(ws, snapshot, "main", review.id, ["A"]);
   const architecture = structuredClone(snapshot.architecture);

@@ -8,22 +8,42 @@ A follow-up prompt starts the next round from the latest snapshot, and the works
 
 The worksheet works like version control for the spec. Like git showing a branch's head, it shows the latest iteration in full and rolls the earlier ones up, so it stays small however many rounds it has. You can branch from any snapshot to try something, and merge branches back (see [History and branches](#history-and-branches)).
 
-## Run it
+## Install and run
 
-Requires Node 22+ and Claude Code signed in on this machine. The agent runs on your Claude Code login.
+Requires Node 22.13+ with built-in SQLite and Claude Code signed in on this machine. From the Autospec source checkout, install the CLI once for your user.
 
 ```bash
-npm install
-npm run dev   # http://localhost:8795
+npm ci
+npm install --global "$(npm pack --silent)"
 ```
 
-Choose **System**, **Light** or **Dark** in either page header. Autospec remembers the choice in this browser. System follows the device setting. Wireframes retain their own design.
+In the project you want to design, run the following commands.
 
-## Project folders
+```bash
+autospec init
+autospec up
+```
 
-Each worksheet belongs to a folder on your machine, usually a repository. The start page asks for the folder first: choose one of the folders in `AUTOSPEC_ROOT` (`~/Projects` by default), **Other folder…** to type any absolute path, or **New folder…** to make an empty project folder in `AUTOSPEC_ROOT`. It then lists that folder's worksheets and lets you start a new one there. The page remembers the last folder you chose. To delete a feature, use **Delete** next to it in the list and confirm. Its worksheet is removed for good; files you exported from it stay.
+Open the loopback URL printed by the CLI. The home page lists this project's features. The launch directory is fixed for the lifetime of the server. You can use an ordinary directory or a Git checkout. Start another project on a different port with `autospec up --port 8796`. Use port 0 for an available port. Stop a running server with Ctrl+C before opening another writer in the same checkout.
 
-- **Worksheets are saved in it**, one JSON file each in `.autospec/worksheets/`, meant to be committed with the repo. A file holds the whole worksheet: the chat, questions, decisions, every branch and snapshot with its documents and wireframe HTML. Opening a cloned repo shows the worksheets saved in it. Each branch has its own agent conversation, which can only be continued on the machine where it was started; elsewhere, the next round starts a new conversation from the branch's latest snapshot. Worksheets saved by an earlier autospec open with their rounds on the main branch.
+For development, run `npm run dev` from this source checkout. It uses the checkout itself as the project.
+
+Choose **System**, **Light** or **Dark** in either page header. Autospec remembers the choice in this browser. Wireframes retain their own design.
+
+## Project storage and configuration
+
+`autospec up` initializes a new project automatically. The local SQLite database at `.autospec/autospec.db` stores conversations, rounds, branches, snapshots, documents, wireframes, agent sessions and build records. A fresh clone starts with an empty database. Published specifications travel through Git. Deleting a feature removes its worksheet and leaves exported files, build reviews and tickets intact.
+
+- **Personal setup** uses `.autospec/autospec.toml`. The CLI adds Git exclusions inside `.autospec/` for private settings, SQLite files, backups and the writer lock.
+- **Shared setup** uses `autospec init --shared`. Review and commit the root `autospec.toml` and `.autospec/rules/` to share project settings and writing rules. Existing custom rules are preserved. For a personal project the command previews promotion. Run `autospec init --shared --yes` to apply it. Worksheet data stays local.
+- **Local preferences** go in ignored `.autospec/local.toml`. Set `port = 8796` to override the default. The CLI flag takes precedence over `PORT`, which takes precedence over that preference.
+
+Stop the server before using these maintenance commands.
+
+- `autospec backup` creates an integrity-checked SQLite copy in `.autospec/`. Keep an additional copy outside your checkout. To restore, stop Autospec, move the current database and any adjacent journal, WAL and SHM files to a safe directory, copy the selected backup to `.autospec/autospec.db`, then restart.
+- `autospec export DIRECTORY` writes one readable JSON file per worksheet, omitting the project root and agent session identifiers. Choose a private, empty destination outside the project. Exports contain chat history and drafts. Use a database backup for full recovery, including reviews and receipts.
+
+## Project context
 
 - **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through autospec's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). The agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
 - **It can bring its own writing rules** (see below).
@@ -78,7 +98,7 @@ Each ticket includes the relevant paths under `specs/<feature>/` and the full sp
 
 Preparing a review alone leaves Git untouched. Reusing a snapshot with identical files needs no extra commit. If filing fails after the commit, the snapshot stays on the branch and you can retry. Reviews prepared before commit pinning need a refresh before filing more tickets. Existing tickets stay unchanged.
 
-Reopen the same snapshot and Git target to see the saved review and filed IDs. If filing was interrupted, select the remaining tickets again. Autospec checks the ticket references before retrying. If the commit or board changed, refresh the review. Reviews and receipts are local to this machine in `~/.autospec/builds/` and are separate from worksheet exports. Deleting a worksheet leaves the local reviews and board tickets intact.
+Reopen the same snapshot and Git target to see the saved review and filed IDs. If filing was interrupted, select the remaining tickets again. Autospec checks the ticket references before retrying. If the commit or board changed, refresh the review. Reviews and receipts are local to this checkout in `.autospec/autospec.db` and are separate from worksheet exports. Deleting a worksheet leaves the local reviews and board tickets intact.
 
 ### Revising filed tickets
 
@@ -147,8 +167,6 @@ Every document and wireframe can show what changed since the snapshot before it.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `AUTOSPEC_ROOT` | `~/Projects` | The folder whose subfolders the start page offers |
-| `AUTOSPEC_FOLDER` | none | The folder selected by default for new worksheets |
 | `AUTOSPEC_AB` | `ab` | Path to a trusted Autobuild 2.x CLI for local ticket handoffs |
 | `AUTOSPEC_MODEL` | `claude-opus-5-5` | Agent model |
 | `AUTOSPEC_EFFORT` | `medium` | Agent effort |

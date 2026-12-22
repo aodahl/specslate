@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { transaction } from "./database.ts";
 import { filingOrder, pinTicket, type BuildReview, type BuildSource, type Discussion } from "../shared/build.ts";
 import { ancestors, type FeatureSummary, type Snapshot, type Worksheet } from "../shared/model.ts";
 import { progress, type Filing } from "./buildProgress.ts";
@@ -9,7 +8,7 @@ import { LocalBoard, revision, type BoardTicket } from "./autobuild.ts";
 import { publicationDir, publicationStatus, publishSnapshot } from "./buildSnapshot.ts";
 import { checkTicketProse, ticketDescription, scope, type Scope } from "./buildReview.ts";
 
-interface Saved {
+export interface Saved {
   review: BuildReview;
   boardId: string;
   boardVersion: string;
@@ -30,39 +29,44 @@ function boardVersion(tickets: BoardTicket[], target: string) {
   return digest(tickets.filter((t) => t.target_branch === target).map(({ unresolved_blockers: _, ...t }) => t).sort((a, b) => a.id.localeCompare(b.id)));
 }
 
-/** Persist locally outside the repository. Never submit a ticket body supplied by an HTTP client or checkout. */
+type ReviewKey = [worksheet: string, snapshot: string, target: string];
+
+export class ReviewStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  latest(key: ReviewKey): Saved | null {
+    const row = this.db.prepare("SELECT data FROM reviews WHERE worksheet=? AND snapshot=? AND target=? AND slot='latest'").get(...key);
+    return row ? JSON.parse(String(row.data)) : null;
+  }
+
+  history(key: ReviewKey): Saved[] {
+    return this.db.prepare("SELECT data FROM reviews WHERE worksheet=? AND snapshot=? AND target=?").all(...key)
+      .map(row => JSON.parse(String(row.data)));
+  }
+
+  save(key: ReviewKey, saved: Saved) {
+    transaction(this.db, () => {
+      const previous = this.latest(key);
+      const put = this.db.prepare("INSERT OR REPLACE INTO reviews VALUES (?,?,?,?,?)");
+      if (previous && previous.review.id !== saved.review.id)
+        put.run(...key, previous.review.id, JSON.stringify(previous));
+      put.run(...key, "latest", JSON.stringify(saved));
+    });
+  }
+}
+
 export class Builds {
   private readonly active = new Set<string>();
 
   constructor(
     private readonly analyze: (input: Scope) => Promise<BuildReview>,
     private readonly boardFor: (folder: string) => Pick<LocalBoard, "read" | "create"> & Partial<Pick<LocalBoard, "builds" | "discussion" | "revise">> = (folder) => new LocalBoard(folder),
-    private readonly root = join(homedir(), ".autospec", "builds"),
+    private readonly reviews: ReviewStore,
     private readonly features: (ws: Worksheet) => Promise<FeatureSummary[]> = async () => [],
   ) {}
 
-  private dir(ws: Worksheet, snap: Snapshot, target: string) {
-    return join(this.root, digest([ws.folder, ws.id, snap.id, target]));
-  }
-
-  private async load(dir: string): Promise<Saved | null> {
-    try {
-      return JSON.parse(await readFile(join(dir, "latest.json"), "utf8"));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw err;
-    }
-  }
-
   async latest(ws: Worksheet, snap: Snapshot, target: string) {
-    return (await this.load(this.dir(ws, snap, target)))?.review ?? null;
-  }
-
-  private async save(dir: string, saved: Saved) {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const temp = join(dir, randomUUID());
-    await writeFile(temp, JSON.stringify(saved), { mode: 0o600, flush: true });
-    await rename(temp, join(dir, "latest.json"));
+    return this.reviews.latest([ws.id, snap.id, target])?.review ?? null;
   }
 
   private async exclusive<T>(folder: string, action: () => Promise<T>) {
@@ -78,17 +82,7 @@ export class Builds {
   private async filings(ws: Worksheet, snapshots: Snapshot[], target: string) {
     const result: Filing[] = [];
     for (const snapshot of snapshots) {
-      const dir = this.dir(ws, snapshot, target);
-      const files = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
-        if (err.code === "ENOENT") return [];
-        throw err;
-      });
-      const saved: Saved[] = [];
-      for (const file of files) {
-        if (file !== "latest.json" && !/^[a-f0-9-]{36}\.json$/.test(file)) continue;
-        const record: Saved = JSON.parse(await readFile(join(dir, file), "utf8"));
-        if (file === "latest.json" || file === record.review.id + ".json") saved.push(record);
-      }
+      const saved = this.reviews.history([ws.id, snapshot.id, target]);
       saved.sort((a, b) => b.review.createdAt.localeCompare(a.review.createdAt));
       const seen = new Set<string>();
       for (const { review, boardId } of saved) {
@@ -177,18 +171,16 @@ export class Builds {
       const board = await this.boardFor(ws.folder).read();
       const evidence = await this.track(ws, snap, target, commit, board);
       const review = await this.analyze(scope(ws, snap, target, commit, board.tickets, evidence));
-      const dir = this.dir(ws, snap, target);
-      const previous = await this.load(dir);
-      if (previous) await writeFile(join(dir, previous.review.id + ".json"), JSON.stringify(previous), { mode: 0o600 });
-      await this.save(dir, { review, boardId: board.id, boardVersion: boardVersion(board.tickets, target), specVersion: specVersion(snap) });
+      const key: ReviewKey = [ws.id, snap.id, target];
+      this.reviews.save(key, { review, boardId: board.id, boardVersion: boardVersion(board.tickets, target), specVersion: specVersion(snap) });
       return review;
     });
   }
 
   submit(ws: Worksheet, snap: Snapshot, target: string, reviewId: string, selected: string[]) {
     return this.exclusive(ws.folder, async () => {
-      const dir = this.dir(ws, snap, target);
-      const saved = await this.load(dir);
+      const key: ReviewKey = [ws.id, snap.id, target];
+      const saved = this.reviews.latest(key);
       if (!saved || saved.review.id !== reviewId || saved.specVersion !== specVersion(snap))
         throw new Error("This review changed or expired. Reopen Prepare build.");
       const { review } = saved;
@@ -220,7 +212,7 @@ export class Builds {
         } else created.add(match.id);
         if (!ticket.filed) {
           ticket.filed = match.id;
-          await this.save(dir, saved);
+          this.reviews.save(key, saved);
         }
       }
       if (boardVersion(baseline.filter((t) => !created.has(t.id)), target) !== saved.boardVersion)
@@ -252,14 +244,14 @@ export class Builds {
       }
       const published = await publishSnapshot(ws, snap, review, saved.pendingCommit, async (sha) => {
         saved.pendingCommit = sha;
-        await this.save(dir, saved);
+        this.reviews.save(key, saved);
       }, await this.features(ws));
       if (!review.publication!.commit) {
         for (const ticket of review.tickets) ticket.body = pinTicket(ticket.body, published);
         review.publication!.commit = published;
       }
       delete saved.pendingCommit;
-      await this.save(dir, saved);
+      this.reviews.save(key, saved);
       for (const ticket of order) {
         if (ticket.filed) continue;
         if (await revision(ws.folder, target) !== published)
@@ -268,7 +260,7 @@ export class Builds {
           ? await board.revise!(saved.boardId, target, ticket.revision, ticket.title, ticket.body)
           : await board.create(saved.boardId, target, ticket.title, ticket.body, blockers(ticket.key));
         ticket.filed = result.id;
-        await this.save(dir, saved);
+        this.reviews.save(key, saved);
       }
       return review;
     });

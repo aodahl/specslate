@@ -198,11 +198,38 @@ export function markWireframeChanges(before: string, after: string): WireframeCh
 [data-autospec-removed] * { text-decoration: inherit !important; }
 body[data-autospec-change] { outline-offset: -4px !important; }`;
   now.head.appendChild(style);
-  // The same limits as the served wireframe: no network.
+  return { html: sandboxHtml(now), added, changed, removed, stylesChanged };
+}
+
+/** Preserve the served wireframe's network restrictions for inline previews. */
+function sandboxHtml(now: Document) {
   const csp = now.createElement("meta");
   csp.httpEquiv = "Content-Security-Policy";
   csp.content = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
   now.head.prepend(csp);
 
-  return { html: `<!DOCTYPE html>\n${now.documentElement.outerHTML}`, added, changed, removed, stylesChanged };
+  return `<!DOCTYPE html>\n${now.documentElement.outerHTML}`;
+}
+
+/** Older phone mockups pair a fixed phone with a separate guide. Reflow only
+ * that layout, leaving the saved HTML and desktop dimensions untouched. */
+export function phonePreview(html: string): string | undefined {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  if (!doc.querySelector("body > .side + .stage > .phone")) return;
+  const style = doc.createElement("style");
+  style.textContent = `
+@media (max-width: 760px) {
+  html, body { height: auto; overflow: visible; }
+  body { display: flex; flex-direction: column; }
+  body > .side, body > .stage { width: 100%; min-width: 0; height: auto; flex: none; overflow: visible; }
+  body > .stage { order: -1; }
+  body > .stage > .phone {
+    box-sizing: border-box; width: 100%; min-width: 0; height: auto;
+    min-height: 100vh; border: 0; border-radius: 0; overflow: visible;
+  }
+  body > .stage > .phone > * { min-width: 0; flex-shrink: 0; }
+  body > .stage > .phone > .list { flex: auto; overflow: visible; }
+}`;
+  doc.head.appendChild(style);
+  return sandboxHtml(doc);
 }

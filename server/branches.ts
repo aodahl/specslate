@@ -1,32 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { MAIN_BRANCH, ancestors, branchRound, headSnapshot, isOpen, type Branch, type Worksheet } from "../shared/model.ts";
-
-/** A worksheet as it was saved before branches: one line of rounds, and one session. */
-type Legacy = Omit<Worksheet, "branches"> & { branches?: Branch[]; sessionId?: string; sessionHost?: string; positions?: unknown };
-
-/**
- * Brings a worksheet saved by an earlier autospec up to date: its rounds and
- * snapshots become the main branch, each snapshot made from the one before.
- * A worksheet that is already up to date comes back unchanged.
- */
-export function upgrade(saved: Legacy): Worksheet {
-  const ws = saved as Legacy & Worksheet;
-  if (!ws.branches) {
-    const main: Branch = { id: MAIN_BRANCH, name: "main", createdAt: ws.createdAt, headSnapshotId: ws.snapshots.at(-1)?.id };
-    if (ws.sessionId) Object.assign(main, { sessionId: ws.sessionId, sessionHost: ws.sessionHost });
-    ws.branches = [main];
-    for (const r of ws.rounds) r.branchId ??= MAIN_BRANCH;
-    for (const s of ws.snapshots) {
-      s.branchId ??= MAIN_BRANCH;
-      const round = ws.rounds.find((r) => r.id === s.roundId);
-      s.parents ??= round?.baseSnapshotId ? [round.baseSnapshotId] : [];
-    }
-  }
-  delete ws.sessionId;
-  delete ws.sessionHost;
-  delete ws.positions;
-  return ws;
-}
+import { ancestors, branchRound, headSnapshot, isOpen, type Branch, type Worksheet } from "../shared/model.ts";
 
 /** Why a branch name can't be used, or null when it can. */
 export function checkBranchName(ws: Worksheet, name: string): string | null {

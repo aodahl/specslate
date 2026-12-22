@@ -90,6 +90,8 @@ test("an export won't write into a folder of someone else's files, another works
     try {
       await symlink(outside, join(ws.folder, "link"));
       await assert.rejects(exportSnapshot(ws, snap, "link/specs"), /outside/);
+      await assert.rejects(access(join(outside, "specs")), /ENOENT/);
+      await assert.rejects(exportSnapshot(ws, snap, ".autospec/private"), /doesn't export/);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }

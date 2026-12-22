@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { baseSnapshot, markWireframeChanges, type WireframeChanges } from "./changes.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { baseSnapshot, markWireframeChanges, phonePreview, type WireframeChanges } from "./changes.ts";
 import type { Wireframe, Worksheet } from "../../shared/model.ts";
 import { wireframeUrl } from "./nodes.tsx";
 
@@ -22,6 +22,7 @@ export function roundWireframes(ws: Worksheet, roundId: string): Wireframe[] {
  * removed is outlined dashed.
  */
 export function WireframeViewer({
+  initialMode,
   worksheet,
   open,
   showChanges,
@@ -29,6 +30,7 @@ export function WireframeViewer({
   onOpen,
   onClose,
 }: {
+  initialMode: "Narrow" | "Fit";
   worksheet: Worksheet;
   open: OpenWireframe;
   showChanges: boolean;
@@ -36,7 +38,10 @@ export function WireframeViewer({
   onOpen: (o: OpenWireframe) => void;
   onClose: () => void;
 }) {
-  const [narrow, setNarrow] = useState(false);
+  const [mode, setMode] = useState<"Fit" | "100%" | "Narrow">(initialMode);
+  const stage = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(1);
+  const scale = mode === "Fit" ? fit : 1;
   const [reloads, setReloads] = useState(0);
   const wireframes = roundWireframes(worksheet, open.roundId);
   const wireframe = wireframes.find((w) => w.key === open.key);
@@ -49,12 +54,28 @@ export function WireframeViewer({
   const changes = useMemo(() => (was && wireframe && was.html !== wireframe.html ? markWireframeChanges(was.html, wireframe.html) : null), [was, wireframe]);
   const marks = changes ? changes.added + changes.changed + changes.removed : 0;
   const showing = showChanges && !!changes;
+  const previewHtml = showing ? changes.html : wireframe?.html;
+  const inline = useMemo(() => previewHtml && phonePreview(previewHtml), [previewHtml]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // Give fixed-size prototypes their design viewport even on a phone.
+  // Scaling the outer frame keeps the sandbox and its interaction state intact.
+  useEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setFit(Math.min(1, width / 1280, height / 800));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [!!wireframe]);
 
   if (!wireframe) {
     return (
@@ -90,13 +111,11 @@ export function WireframeViewer({
                 {showChanges ? "Hide changes" : `Show changes${marks ? ` (${marks})` : ""}`}
               </button>
             )}
-            <div className="segmented">
-              <button className={narrow ? "" : "on"} onClick={() => setNarrow(false)}>
-                Desktop
-              </button>
-              <button className={narrow ? "on" : ""} onClick={() => setNarrow(true)}>
-                Narrow
-              </button>
+            <div className="segmented" role="group" aria-label="Preview size">
+              {(["Fit", "100%", "Narrow"] as const).map(size => (
+                <button key={size} className={mode === size ? "on" : ""} aria-pressed={mode === size}
+                  onClick={() => setMode(size)}>{size}</button>
+              ))}
             </div>
             <button className="secondary small" onClick={() => setReloads((n) => n + 1)} title="Start the wireframe over">
               ↻ Restart
@@ -118,14 +137,17 @@ export function WireframeViewer({
             ))}
           </nav>
         )}
-        <div className="wf-stage">
-          <iframe
-            key={`${url}#${reloads}#${showing}`}
-            className={narrow ? "narrow" : ""}
-            {...(showing ? { srcDoc: changes!.html } : { src: url })}
-            title={wireframe.title}
-            sandbox="allow-scripts allow-forms allow-modals"
-          />
+        <div className="wf-stage" ref={stage}>
+          <div className={mode === "Narrow" ? "wf-viewport narrow" : "wf-viewport"}
+            style={mode === "Narrow" ? undefined : { width: 1280 * scale, height: 800 * scale }}>
+            <iframe
+              key={`${url}#${reloads}#${showing}`}
+              style={mode === "Narrow" ? undefined : { width: 1280, height: 800, transform: `scale(${scale})` }}
+              {...(inline || showing ? { srcDoc: inline || previewHtml } : { src: url })}
+              title={wireframe.title}
+              sandbox="allow-scripts allow-forms allow-modals"
+            />
+          </div>
         </div>
         {showing && <ChangeLegend changes={changes!} since={base!.number} />}
         {base && !was && <div className="wf-legend muted">New in this {snapshot ? "snapshot" : "draft"}: there is nothing earlier to compare it with.</div>}

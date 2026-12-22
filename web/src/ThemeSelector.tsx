@@ -17,8 +17,7 @@ function loadTheme(): Theme {
 }
 
 function apply(theme: Theme) {
-  // The browser follows OS changes itself when both schemes are allowed.
-  document.documentElement.style.colorScheme = theme === "System" ? "light dark" : theme.toLowerCase();
+  document.documentElement.dataset.theme = theme.toLowerCase();
 }
 
 let current = loadTheme();

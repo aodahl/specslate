@@ -117,7 +117,7 @@ export function BuildTracker({ ws, head, selection, select, openBranch }: {
   }, [open]);
   useEffect(() => {
     let closed = false;
-    api.buildTargets({ id, folder }, snapshotId).then(({ branches, current }) => {
+    api.buildTargets({ id }, snapshotId).then(({ branches, current }) => {
       if (!closed) { setBranches(branches); setCurrent(current); setBranchError(""); }
     }).catch((err: Error) => {
       if (!closed) { setCurrent(""); setBranchError(err.message); }
@@ -136,10 +136,10 @@ export function BuildTracker({ ws, head, selection, select, openBranch }: {
       window.clearTimeout(timer);
       setBusy(true);
       try {
-        const value = await api.buildProgress({ id, folder }, snapshotId, target);
+        const value = await api.buildProgress({ id }, snapshotId, target);
         if (!closed) { setData(value); setError(""); }
         if (open && !closed) {
-          const status = await api.publicationStatus({ id, folder }, snapshotId, target).catch(() => null);
+          const status = await api.publicationStatus({ id }, snapshotId, target).catch(() => null);
           if (!closed) setPublished({
             target, commit: value.commit,
             label: !status || status.commit !== value.commit ? "Publication unavailable"

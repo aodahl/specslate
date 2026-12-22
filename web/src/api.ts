@@ -16,22 +16,17 @@ export interface WorksheetView {
   features: FeatureSummary[];
 }
 
-export interface FolderChoice {
-  name: string;
-  path: string;
+interface Config {
+  folder: string;
+  instance: string;
 }
 
-export interface Config {
-  /** The folder whose subfolders are offered for new worksheets. */
-  root: string;
-  /** The folder selected by default, if any. */
-  defaultFolder: string;
-}
+const config = fetch("/api/config", { cache: "no-store" }).then((res): Promise<Config> => res.json());
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-autospec-instance": (await config).instance },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
@@ -41,23 +36,18 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-/** A worksheet, as the API finds it: by id, in the project folder it is saved in. */
 export interface WorksheetRef {
   id: string;
-  folder: string;
 }
 
-/** A worksheet's API path. Every worksheet request names its folder. */
 export function sheetPath(ws: WorksheetRef, sub = ""): string {
-  return `/api/worksheets/${ws.id}${sub}?folder=${encodeURIComponent(ws.folder)}`;
+  return `/api/worksheets/${ws.id}${sub}`;
 }
 
 export const api = {
-  config: () => call<Config>("GET", "/api/config"),
-  folders: () => call<{ root: string; folders: FolderChoice[] }>("GET", "/api/folders"),
-  createFolder: (name: string) => call<FolderChoice>("POST", "/api/folders", { name }),
-  list: (folder: string) => call<WorksheetSummary[]>("GET", `/api/worksheets?folder=${encodeURIComponent(folder)}`),
-  create: (prompt: string, folder: string, title: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, folder, title }),
+  config: () => config,
+  list: () => call<WorksheetSummary[]>("GET", "/api/worksheets"),
+  create: (prompt: string, title: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, title }),
   rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
   remove: (ws: WorksheetRef) => call<void>("DELETE", sheetPath(ws)),
   prompt: (ws: WorksheetRef, branchId: string, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt, branchId }),
@@ -94,14 +84,14 @@ export const api = {
 const MAX_ACTIVITY = 40;
 
 /** Follows a worksheet over server-sent events: its latest version and the agent's recent activity. */
-export function useWorksheet({ id, folder }: WorksheetRef): { view: WorksheetView | null; activity: ActivityEvent[]; error: string | null } {
+export function useWorksheet({ id }: WorksheetRef): { view: WorksheetView | null; activity: ActivityEvent[]; error: string | null } {
   const [view, setView] = useState<WorksheetView | null>(null);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setView(null);
     setActivity([]);
-    const source = new EventSource(sheetPath({ id, folder }, "/events"));
+    const source = new EventSource(sheetPath({ id }, "/events"));
     source.addEventListener("worksheet", (e) => {
       setView(JSON.parse((e as MessageEvent).data) as WorksheetView);
       setError(null);
@@ -112,6 +102,6 @@ export function useWorksheet({ id, folder }: WorksheetRef): { view: WorksheetVie
     });
     source.onerror = () => setError("Lost the connection to the server. Retrying…");
     return () => source.close();
-  }, [id, folder]);
+  }, [id]);
   return { view, activity, error };
 }

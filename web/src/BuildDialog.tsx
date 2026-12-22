@@ -57,7 +57,7 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
 
   useEffect(() => {
     let ignore = false;
-    api.buildTargets({ id, folder }, snapshotId).then(({ branches, current }) => {
+    api.buildTargets({ id }, snapshotId).then(({ branches, current }) => {
       if (!ignore) {
         setBranches(branches);
         setTarget(current);
@@ -78,8 +78,8 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
     setSelected([]);
     setReview(null);
     Promise.all([
-      api.publicationStatus({ id, folder }, snapshotId, target),
-      publishOnly ? null : api.lastReview({ id, folder }, snapshotId, target),
+      api.publicationStatus({ id }, snapshotId, target),
+      publishOnly ? null : api.lastReview({ id }, snapshotId, target),
     ]).then(([current, last]) => {
       if (!ignore) { setStatus(current); setReview(last); }
     }).catch((err: Error) => {

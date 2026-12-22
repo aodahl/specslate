@@ -24,7 +24,7 @@ export function featureSummary(ws: Worksheet): FeatureSummary {
 
 /** The other features in a worksheet's folder, by name. */
 export async function otherFeatures(store: WorksheetStore, ws: Worksheet): Promise<FeatureSummary[]> {
-  const list = await store.list(ws.folder);
+  const list = await store.list();
   const others = await Promise.all(list.filter((s) => s.id !== ws.id).map((s) => store.get(s.id).catch(() => null)));
   return others
     .filter((w): w is Worksheet => !!w)

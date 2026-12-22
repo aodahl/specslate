@@ -1,9 +1,8 @@
-import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
- * The folder a worksheet belongs to: choosing one, and the agent's read-only
+ * The folder a worksheet belongs to: the agent's read-only
  * view of it. The agent sees only what is inside the folder, never through a
  * symlink out of it, and never dependency or build folders, or files that
  * usually hold secrets.
@@ -36,8 +35,8 @@ export const SKIPPED_DIRS = new Set([
   ".terraform",
 ]);
 
-/** Folders the agent doesn't see by their path from the project folder: autospec's own saved worksheets. */
-export const SKIPPED_PATHS = new Set([".autospec/worksheets"]);
+/** Folders the agent doesn't see by their path from the project folder: Autospec private state. */
+export const SKIPPED_PATHS = new Set([".autospec"]);
 
 /** Files the agent doesn't read, because they usually hold secrets. */
 const SECRET_FILE = /^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.npmrc|\.pypirc|\.netrc|\.pgpass|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i;
@@ -49,10 +48,6 @@ const MAX_LINE_CHARS = 2_000;
 const MAX_SEARCH_FILES = 5_000;
 const MAX_SEARCH_MATCHES = 100;
 
-export function expandHome(path: string): string {
-  return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
-}
-
 /** Whether a path is the root or inside it. Both must be absolute and resolved. */
 export function isInside(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -61,55 +56,6 @@ export function isInside(root: string, path: string): boolean {
 
 export function isSecretFile(name: string): boolean {
   return SECRET_FILE.test(name);
-}
-
-/** A folder a worksheet can belong to, as its real absolute path. */
-export async function resolveFolder(input: string): Promise<string> {
-  const path = expandHome(input.trim());
-  if (!isAbsolute(path)) throw new Error("Give the folder as an absolute path.");
-  let real: string;
-  try {
-    real = await realpath(path);
-  } catch {
-    throw new Error(`There's no folder at ${path}.`);
-  }
-  if (!(await stat(real)).isDirectory()) throw new Error(`${path} isn't a folder.`);
-  return real;
-}
-
-export interface FolderChoice {
-  name: string;
-  path: string;
-}
-
-/** The folders directly inside the root, for picking a worksheet's folder. Hidden ones are left out. */
-export async function listSubfolders(root: string): Promise<FolderChoice[]> {
-  const entries = await readdir(root, { withFileTypes: true });
-  return entries
-    .filter((e) => e.isDirectory() && !e.name.startsWith("."))
-    .map((e) => ({ name: e.name, path: join(root, e.name) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** A name for a new project folder: one plain folder name, not hidden. */
-const FOLDER_NAME = /^[\p{L}\p{N}_][\p{L}\p{N} ._-]{0,79}$/u;
-
-/** Makes a new, empty project folder directly inside the root, and returns it as a choice. */
-export async function createSubfolder(root: string, input: string): Promise<FolderChoice> {
-  const name = input.trim();
-  if (!FOLDER_NAME.test(name) || name.endsWith(".")) {
-    throw new Error("Name the folder with letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit.");
-  }
-  const path = join(root, name);
-  try {
-    await mkdir(path);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") throw new Error(`There's already a folder or file called ${name} in ${root}.`);
-    if (code === "ENOENT") throw new Error(`There's no folder at ${root}.`);
-    throw err;
-  }
-  return { name, path };
 }
 
 /** A glob as a regular expression: `*` within a path segment, `**` across segments, `?` one character. */

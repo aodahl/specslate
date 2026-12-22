@@ -45,7 +45,7 @@ export function checkExportDir(dir: string): string {
   const clean = normalize(trimmed).split(sep).join("/");
   if (clean === ".") throw new Error("Export into a subfolder, not the worksheet's folder itself.");
   if (clean === ".." || clean.startsWith("../")) throw new Error("The export folder must be inside the worksheet's folder.");
-  if (clean.split("/").some((p) => p === ".git" || p === "node_modules")) throw new Error(`Autospec doesn't export into ${clean}.`);
+  if (clean.split("/").some((p) => p === ".git" || p === ".autospec" || p === "node_modules")) throw new Error(`Autospec doesn't export into ${clean}.`);
   return clean;
 }
 
@@ -109,6 +109,20 @@ export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSumm
   return files;
 }
 
+/** Check each parent before creating anything under it, including on re-export. */
+async function exportFolder(root: string, dir: string) {
+  let current = root;
+  for (const part of dir.split("/")) {
+    current = join(current, part);
+    if (!isInside(root, current)) throw new Error(`${dir} leads outside the worksheet's folder.`);
+    await mkdir(current).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "EEXIST") throw err;
+    });
+    if (await realpath(current) !== current) throw new Error(`${dir} may lead outside the worksheet's folder through a link.`);
+  }
+  return current;
+}
+
 /**
  * Writes a snapshot's export into a folder inside the worksheet's folder.
  * Returns how many files it wrote.
@@ -118,11 +132,7 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
   const root = await realpath(ws.folder).catch(() => {
     throw new Error(`The worksheet's folder ${ws.folder} is gone.`);
   });
-  const target = join(root, ...dir.split("/"));
-  await mkdir(target, { recursive: true });
-  // The folder exists now, so its real path shows whether a link leads it out of the worksheet's folder.
-  const realTarget = await realpath(target);
-  if (!isInside(root, realTarget) || realTarget === root) throw new Error(`${dir} leads outside the worksheet's folder.`);
+  const realTarget = await exportFolder(root, dir);
 
   const previous = await readManifest(realTarget);
   if (previous && previous.worksheetId !== ws.id) {
@@ -137,14 +147,15 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
   const files = exportFiles(ws, snap, features, dir);
   for (const [rel, content] of files) {
     const file = join(realTarget, ...rel.split("/"));
-    await mkdir(dirname(file), { recursive: true });
+    if (!isInside(realTarget, file)) throw new Error("Invalid export filename.");
+    if (dirname(file) !== realTarget) await exportFolder(realTarget, posix.dirname(rel));
     await writeAtomic(file, content);
   }
   // Remove what the previous export wrote and this one doesn't, then folders that are left empty.
   for (const rel of previous?.files ?? []) {
     if (files.has(rel)) continue;
     const file = join(realTarget, ...rel.split("/"));
-    if (!isInside(realTarget, file)) continue;
+    if (!isInside(realTarget, file) || await realpath(dirname(file)).catch(() => "") !== dirname(file)) continue;
     await rm(file, { force: true });
     await rmdirIfEmpty(dirname(file), realTarget);
   }
@@ -165,7 +176,7 @@ async function readManifest(dir: string): Promise<Manifest | null> {
 
 async function writeAtomic(file: string, content: string): Promise<void> {
   const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, content);
+  await writeFile(tmp, content, { flag: "wx" });
   await rename(tmp, file);
 }
 

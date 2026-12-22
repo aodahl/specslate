@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { appendFileSync, copyFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { parseArgs } from "node:util";
+import { parse } from "smol-toml";
+import { backup, ensureDirectory, openDatabase, regular } from "./database.ts";
+import { RULE_FILES } from "./rules.ts";
+import { WorksheetStore } from "./store.ts";
+
+const usage = `Usage: autospec <command>
+  init [--shared] [--yes]            Initialize the current project
+  up [--port N]                      Serve this project on loopback
+  backup                             Make a verified SQLite backup
+  export DIRECTORY                   Write portable worksheet JSON files`;
+const assets = resolve(import.meta.dirname, import.meta.url.endsWith(".ts") ? ".." : "../..");
+const folder = realpathSync(process.cwd());
+const state = join(folder, ".autospec");
+const path = join(state, "autospec.db");
+
+function checkRoot() {
+  const initialized = (dir: string) => existsSync(join(dir, ".autospec")) || existsSync(join(dir, "autospec.toml"));
+  if (!initialized(folder)) {
+    for (let dir = dirname(folder); ; dir = dirname(dir)) {
+      if (initialized(dir) && dir !== process.env.HOME) throw new Error(`Run Autospec from the initialized project at ${dir}.`);
+      if (dir === dirname(dir)) break;
+    }
+  }
+  regular(state, true);
+  const git = spawnSync("git", ["ls-files", "--", ".autospec/*.db*", ".autospec/*.lock*", ".autospec/local.toml", ".autospec/autospec.toml"], { encoding: "utf8" });
+  if (git.stdout?.trim()) throw new Error(`Private Autospec files are tracked by Git. Untrack them first:\n${git.stdout}`);
+  if (git.status !== 0 && existsSync(join(folder, ".git"))) throw new Error("Cannot check Git for tracked private files.");
+}
+
+// An OS-held SQLite lock releases automatically on process exit, even after a crash.
+function acquire() {
+  const file = join(state, "writer.lock");
+  for (const suffix of ["", "-journal", "-shm", "-wal"]) regular(file + suffix);
+  const lock = new DatabaseSync(file);
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+  } catch {
+    lock.close();
+    throw new Error("Autospec is already running in this checkout. Stop it first.");
+  }
+  return lock;
+}
+
+function configure(shared: boolean, yes: boolean) {
+  const primary = join(folder, "autospec.toml");
+  const personal = join(state, "autospec.toml");
+  const local = join(state, "local.toml");
+  const hasShared = regular(primary), hasPersonal = regular(personal);
+  if (hasShared && hasPersonal) throw new Error("Conflicting autospec.toml files. Keep one primary configuration.");
+  const initial = '[worksheets]\nsource = "local"\n';
+  const config = hasShared || hasPersonal ? readFileSync(hasShared ? primary : personal, "utf8") : initial;
+  const settings = parse(config) as { worksheets?: { source?: string } };
+  if ((settings.worksheets?.source ?? "local") !== "local") throw new Error("This version supports local worksheets only.");
+  const prefs = regular(local) ? parse(readFileSync(local, "utf8")) : {};
+  if (shared && hasPersonal && !yes) {
+    console.log(`Would move ${personal} to ${primary} and fill missing .autospec/rules files. Review before sharing:\n${config}Run autospec init --shared --yes to proceed.`);
+    return;
+  }
+  const ignore = join(state, ".gitignore");
+  const existing = regular(ignore) ? readFileSync(ignore, "utf8") : "";
+  const missing = ["/.gitignore", "/*.db*", "/writer.lock*", "/local.toml", "/autospec.toml"].filter(rule => !existing.split(/\r?\n/).includes(rule));
+  if (missing.length) appendFileSync(ignore, "\n" + missing.join("\n") + "\n");
+  if (shared && hasPersonal) renameSync(personal, primary);
+  if (!hasShared && !hasPersonal) writeFileSync(shared ? primary : personal, initial, { flag: "wx" });
+  if (shared) {
+    ensureDirectory(join(state, "rules"));
+    for (const name of RULE_FILES) {
+      const file = join(state, "rules", name);
+      if (!regular(file)) copyFileSync(join(assets, "rules", name), file);
+    }
+  }
+  return { port: prefs.port ?? 8795 };
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    shared: { type: "boolean" }, yes: { type: "boolean" }, dev: { type: "boolean" },
+    help: { type: "boolean", short: "h" }, port: { type: "string" },
+  } });
+  const [command, destination] = positionals;
+  if (!command || values.help) return console.log(usage);
+  if (!["init", "up", "backup", "export"].includes(command) ||
+      positionals.length !== (command === "export" ? 2 : 1) ||
+      ((values.shared || values.yes) && command !== "init") ||
+      ((values.port || values.dev) && command !== "up")) throw new Error(usage);
+  checkRoot();
+  ensureDirectory(state);
+  const lock = acquire();
+  const config = configure(!!values.shared, !!values.yes);
+  if (!config) return lock.close();
+  const db = openDatabase(path);
+  const store = new WorksheetStore(folder, db);
+  if (command === "backup") {
+    console.log("Verified backup:", backup(db, state));
+  } else if (command === "export") {
+    const target = resolve(destination!);
+    ensureDirectory(target);
+    for (const { id } of await store.list()) {
+      const ws = store.read(id);
+      for (const b of ws.branches) { delete b.sessionHost; delete b.sessionId; }
+      const { folder: _folder, ...portable } = ws;
+      writeFileSync(join(target, id + ".json"), JSON.stringify(portable, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    }
+    console.log("Exported worksheets to", target);
+  } else if (command === "init") {
+    console.log("Initialized Autospec in", folder);
+  } else {
+    const port = Number(values.port ?? process.env.PORT ?? config.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid port.");
+    const { serve } = await import("./main.ts");
+    const server = await serve(store, assets, port, !!values.dev);
+    server.once("close", () => { db.close(); lock.close(); });
+    server.once("error", error => { console.error(error.message); process.exit(1); });
+    return;
+  }
+  db.close();
+  lock.close();
+}
+
+main().catch(error => {
+  console.error("Autospec:", error.message);
+  process.exitCode = 1;
+});

@@ -15,8 +15,8 @@ import { WireframeViewer, type OpenWireframe } from "./WireframeViewer.tsx";
 import { navigate } from "./App.tsx";
 import { baseName } from "./Home.tsx";
 
-export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
-  const { view, activity, error } = useWorksheet({ id, folder });
+export function WorksheetPage({ id }: { id: string }) {
+  const { view, activity, error } = useWorksheet({ id });
   const [tracking, setTracking] = useState<TrackingSelection | null>(null);
   const [build, setBuild] = useState<{ snapshotId: string; publishOnly: boolean } | null>(null);
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
@@ -107,7 +107,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
     <WorksheetContext.Provider value={actions}>
       <div className="sheet-page">
         <header className="sheet-header">
-          <button className="secondary small" onClick={() => navigate(null, folder)} aria-label="Back to worksheets">
+          <button className="secondary small" onClick={() => navigate(null)} aria-label="Back to worksheets">
             ←<span className="wide-only"> Worksheets</span>
           </button>
           <h1 title={ws.title}>{ws.title}</h1>
@@ -148,6 +148,7 @@ export function WorksheetPage({ id, folder }: { id: string; folder: string }) {
         {build && <BuildDialog ws={ws} {...build} onTrack={(target) => { setTracking({ snapshotId: build.snapshotId, target }); setBuild(null); }} onExport={() => { exportSnapshot(build.snapshotId); setBuild(null); }} onClose={() => setBuild(null)} />}
         {openWireframe && (
           <WireframeViewer
+            initialMode={window.matchMedia(NARROW).matches ? "Narrow" : "Fit"}
             worksheet={ws}
             open={openWireframe}
             showChanges={changesShown(openWireframe.key)}

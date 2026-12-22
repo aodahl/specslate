@@ -1,3 +1,4 @@
+import { openDatabase } from "../server/database.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
@@ -21,9 +22,9 @@ function req(key: string, title: string, related?: RequirementsDoc["related"]): 
 test("a feature sees the folder's other features, checks links to them, and exports links between their folders", async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "autospec-features-")));
   try {
-    const store = new WorksheetStore();
-    const recipes = await store.create("Recipes", folder, "specs/recipes");
-    const lists = await store.create("Shopping list", folder, "specs/shopping-list");
+    const store = new WorksheetStore(folder, openDatabase(":memory:"));
+    const recipes = await store.create("Recipes", "specs/recipes");
+    const lists = await store.create("Shopping list", "specs/shopping-list");
     await store.update(recipes.id, (w) => {
       const snap = takeSnapshot(undefined, { requirements: [req("req-recipes", "Recipe cards")], architecture: [], wireframes: [] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "Recipe cards." });
       w.snapshots.push(snap);

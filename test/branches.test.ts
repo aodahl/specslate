@@ -1,8 +1,9 @@
+import { openDatabase } from "../server/database.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ancestors, commonAncestor, lineage, MAIN_BRANCH } from "../shared/model.ts";
 import { structuralChanges } from "../shared/diff.ts";
-import { checkBranchName, checkMerge, newBranch, upgrade } from "../server/branches.ts";
+import { checkBranchName, checkMerge, newBranch } from "../server/branches.ts";
 import { iterate, openRound, req, sheet, wf } from "./history.ts";
 
 test("only a change that adds and removes nothing is small", () => {
@@ -43,34 +44,6 @@ test("branch names are checked, and a merge needs something new and no open roun
   assert.match(checkMerge(ws, MAIN_BRANCH, branch.id)!, /Finish the open round on "main"/);
 });
 
-test("a worksheet saved before branches becomes the main branch", () => {
-  const saved = {
-    id: "00000000-0000-0000-0000-000000000000",
-    title: "t",
-    folder: "/x",
-    exportDir: "specs/t",
-    createdAt: "then",
-    updatedAt: "",
-    sessionId: "sess",
-    sessionHost: "here",
-    positions: { a: { x: 1, y: 2 } },
-    rounds: [
-      { id: "r1", number: 1, prompt: "p", createdAt: "", status: "done", messages: [], questions: [], decisions: [], snapshotId: "s1" },
-      { id: "r2", number: 2, prompt: "q", createdAt: "", baseSnapshotId: "s1", status: "done", messages: [], questions: [], decisions: [], snapshotId: "s2" },
-    ],
-    snapshots: [
-      { id: "s1", number: 1, roundId: "r1", createdAt: "", summary: "", requirements: [], architecture: [], wireframes: [], changes: {}, removed: [] },
-      { id: "s2", number: 2, roundId: "r2", createdAt: "", summary: "", requirements: [], architecture: [], wireframes: [], changes: {}, removed: [] },
-    ],
-  };
-  const ws = upgrade(saved as never);
-  assert.deepEqual(ws.branches, [{ id: MAIN_BRANCH, name: "main", createdAt: "then", headSnapshotId: "s2", sessionId: "sess", sessionHost: "here" }]);
-  assert.ok(ws.rounds.every((r) => r.branchId === MAIN_BRANCH));
-  assert.deepEqual(ws.snapshots.map((s) => s.parents), [[], ["s1"]]);
-  assert.ok(!("positions" in ws) && !("sessionId" in ws));
-  assert.equal(upgrade(structuredClone(ws)).branches.length, 1, "upgrading again changes nothing");
-});
-
 test("merging a branch whose target has nothing new takes it as it is, without the agent", async () => {
   const { mkdtemp, realpath, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
@@ -79,8 +52,8 @@ test("merging a branch whose target has nothing new takes it as it is, without t
   const { WorksheetAgent } = await import("../server/worksheetAgent.ts");
   const folder = await realpath(await mkdtemp(join(tmpdir(), "autospec-merge-")));
   try {
-    const store = new WorksheetStore();
-    const created = await store.create("Lists", folder, "specs/lists");
+    const store = new WorksheetStore(folder, openDatabase(":memory:"));
+    const created = await store.create("Lists", "specs/lists");
     let branchId = "";
     await store.update(created.id, (ws) => {
       const { snapshot } = iterate(ws, MAIN_BRANCH, { requirements: [req("a")], architecture: [], wireframes: [] });
