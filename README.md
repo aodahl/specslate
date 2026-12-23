@@ -184,4 +184,4 @@ Stop the old server and back up the entire project, including hidden files. If b
 2. Rename any `autospec.toml` in the project root or storage directory to `specslate.toml`. Update the private configuration entry in `.specslate/.gitignore` to `/specslate.toml` before staging files.
 3. Change environment variable prefixes from `AUTOSPEC_` to `SPECSLATE_`. Run `specslate up` and verify your worksheets.
 
-Browser preferences reset. Existing export manifests and Autobuild ticket markers use the old name. Export to a fresh directory and check existing tickets before filing to avoid duplicates.
+Open the same browser URL to carry over your theme and worksheet preferences. Specslate recognizes existing Autobuild ticket markers. For published snapshots, rename `.autospec.json` to `.specslate.json`, change its `tool` to `specslate`, and commit the change before publishing again. Use a fresh directory for manual exports.

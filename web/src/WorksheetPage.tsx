@@ -1,3 +1,4 @@
+import { readPreference } from "./preferences.ts";
 import { ThemeSelector } from "./ThemeSelector.tsx";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type NodeMouseHandler } from "@xyflow/react";
@@ -167,7 +168,7 @@ function useUnravelled(worksheetId: string): [ReadonlySet<string>, (id: string) 
   const key = `specslate.unravelled.${worksheetId}`;
   const [set, setSet] = useState<ReadonlySet<string>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
+      return new Set(JSON.parse(readPreference(key) ?? "[]") as string[]);
     } catch {
       return new Set();
     }

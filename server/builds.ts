@@ -1,3 +1,4 @@
+import { ticketLines } from "./ticketMarkers.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { transaction } from "./database.ts";
@@ -195,7 +196,7 @@ export class Builds {
       const created = new Set<string>();
       const baseline = current.tickets.slice();
       for (const ticket of filingOrder(review.tickets, review.tickets.map((t) => t.key))) {
-        const matches = current.tickets.filter((t) => t.body.split("\n").includes(`Specslate-Ref: ${ticket.ref}`));
+        const matches = current.tickets.filter((t) => ticketLines(t.body).includes(`Specslate-Ref: ${ticket.ref}`));
         const match = matches[0];
         if (matches.length > 1 || (ticket.filed && ticket.filed !== match?.id))
           throw new Error(`Cannot reconcile ${ticket.key}. Check the board for duplicate or missing references.`);

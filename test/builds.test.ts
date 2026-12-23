@@ -444,6 +444,25 @@ test("adopt an unchanged manual export and protect edited files and other worksh
   assert.equal(await readFile(join(folder, "specs/t/README.md"), "utf8"), "my edit");
 });
 
+test("pre-rename ticket receipts retain ownership and progress without rewriting the board", async (t) => {
+  const { ws, snapshot, reviews } = await repo(t);
+  const board = fakeBoard();
+  const builds = new Builds(async (input) => compileReview(input, proposal()), () => board, reviews);
+  const review = await builds.prepare(ws, snapshot, "main");
+  await builds.submit(ws, snapshot, "main", review.id, ["A", "B"]);
+  const key: [string, string, string] = [ws.id, snapshot.id, "main"];
+  const saved = reviews.latest(key)!;
+  for (const ticket of [...saved.review.tickets, ...board.tickets]) {
+    ticket.body = ticket.body.replaceAll("Specslate", "Autospec");
+  }
+  reviews.save(key, saved);
+  const tracked = await builds.track(ws, snapshot, "main");
+  assert.deepEqual(tracked.criteria.map(c => c.state), ["planned", "planned"]);
+  const input = scope(ws, snapshot, "main", tracked.commit, board.tickets, tracked);
+  assert.deepEqual(input.overlaps.get(first), ["T-1"]);
+  assert.equal(input.changed.size, 0);
+});
+
 test("progress follows local filings through archived reviews and design changes", async (t) => {
   const { ws, snapshot, reviews, git } = await repo(t);
   const board = fakeBoard();

@@ -1,3 +1,4 @@
+import { readPreference } from "./preferences.ts";
 import { useEffect, useState } from "react";
 
 const STORAGE_KEY = "specslate.theme";
@@ -10,7 +11,7 @@ function preference(value: string | null): Theme {
 
 function loadTheme(): Theme {
   try {
-    return preference(localStorage.getItem(STORAGE_KEY));
+    return preference(readPreference(STORAGE_KEY));
   } catch {
     return "System";
   }
