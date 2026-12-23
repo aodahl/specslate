@@ -1,4 +1,3 @@
-import { ticketLines } from "./ticketMarkers.ts";
 import type { BuildProgress, BuildReview, BuildTicket, TrackedBuild, TrackedTicket } from "../shared/build.ts";
 import type { Snapshot, Worksheet } from "../shared/model.ts";
 import { gitCommand, type BoardBuild, type BoardTicket } from "./autobuild.ts";
@@ -87,7 +86,7 @@ export async function progress(
     for (const key of keys) {
       if (!current.has(key) || owners.has(key)) continue;
       const marker = `Specslate-Owns: ${ws.id}/${key} ${version(current, key)}`;
-      const reason = !ticketLines(ticket.body).includes(marker) || wireframes(snapshot, key) !== wireframes(snap, key)
+      const reason = !ticket.body.split("\n").includes(marker) || wireframes(snapshot, key) !== wireframes(snap, key)
         ? "The specification or its constraints changed after filing." : row.reason;
       owners.set(key, { ticket: row, reason });
     }

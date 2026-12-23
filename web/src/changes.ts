@@ -1,4 +1,3 @@
-import { readPreference } from "./preferences.ts";
 import { useCallback, useState } from "react";
 import type { Snapshot, Worksheet } from "../../shared/model.ts";
 
@@ -24,7 +23,7 @@ export function useShowChanges(worksheetId: string): [(key: string) => boolean, 
   const storageKey = `specslate.hiddenChanges.${worksheetId}`;
   const [hidden, setHidden] = useState<Set<string>>(() => {
     try {
-      return new Set(JSON.parse(readPreference(storageKey) ?? "[]") as string[]);
+      return new Set(JSON.parse(localStorage.getItem(storageKey) ?? "[]") as string[]);
     } catch {
       return new Set();
     }

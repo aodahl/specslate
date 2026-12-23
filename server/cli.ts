@@ -20,14 +20,10 @@ const state = join(folder, ".specslate");
 const path = join(state, "specslate.db");
 
 function checkRoot() {
-  const legacy = (dir: string) => existsSync(join(dir, ".autospec")) || existsSync(join(dir, "autospec.toml"));
-  if (legacy(folder) || existsSync(join(state, "autospec.db")) || existsSync(join(state, "autospec.toml"))) {
-    throw new Error("Found Autospec data. Follow the README upgrade instructions before running Specslate.");
-  }
   const initialized = (dir: string) => existsSync(join(dir, ".specslate")) || existsSync(join(dir, "specslate.toml"));
   if (!initialized(folder)) {
     for (let dir = dirname(folder); ; dir = dirname(dir)) {
-      if ((initialized(dir) || legacy(dir)) && dir !== process.env.HOME) throw new Error(`Run Specslate from the initialized project at ${dir}.`);
+      if (initialized(dir) && dir !== process.env.HOME) throw new Error(`Run Specslate from the initialized project at ${dir}.`);
       if (dir === dirname(dir)) break;
     }
   }

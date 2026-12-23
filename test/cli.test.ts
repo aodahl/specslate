@@ -22,13 +22,6 @@ function cli(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), join(root, "server/cli.ts"), ...args], { cwd, encoding: "utf8" });
 }
 
-test("legacy projects do not silently start a second database", t => {
-  const dir = fixture(t);
-  mkdirSync(join(dir, ".autospec"));
-  assert.match(cli(dir, "init").stderr, /upgrade instructions/);
-  assert.ok(!existsSync(join(dir, ".specslate")));
-});
-
 test("personal init, promotion, Git exclusions and unsafe storage", t => {
   const dir = fixture(t);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });

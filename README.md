@@ -17,7 +17,7 @@ npm ci
 npm install --global "$(npm pack --silent)"
 ```
 
-For an existing Autospec project, [upgrade its local files](#upgrading-from-autospec) first. In a new project, run the following commands.
+In the project you want to design, run the following commands.
 
 ```bash
 specslate init
@@ -175,13 +175,3 @@ Every document and wireframe can show what changed since the snapshot before it.
 `npm test` runs the tests and `npm run typecheck` checks types. `npm run build` then `npm start` serves the built page instead of Vite's dev server.
 
 Set `SPECSLATE_TEST_AB` to an absolute path to an Autobuild 2.x CLI to include the optional integration test in `npm test`. It uses a temporary repository and local board.
-
-## Upgrading from Autospec
-
-Stop the old server and back up the entire project, including hidden files. If both old and new storage directories exist, keep them separate until you have checked which data each contains.
-
-1. Rename `.autospec/` to `.specslate/`. Inside it, rename `autospec.db` and any accompanying `autospec.db-*` files to use the `specslate.db` prefix.
-2. Rename any `autospec.toml` in the project root or storage directory to `specslate.toml`. Update the private configuration entry in `.specslate/.gitignore` to `/specslate.toml` before staging files.
-3. Change environment variable prefixes from `AUTOSPEC_` to `SPECSLATE_`. Run `specslate up` and verify your worksheets.
-
-Open the same browser URL to carry over your theme and worksheet preferences. Specslate recognizes existing Autobuild ticket markers. For published snapshots, rename `.autospec.json` to `.specslate.json`, change its `tool` to `specslate`, and commit the change before publishing again. Use a fresh directory for manual exports.

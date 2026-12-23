@@ -1,4 +1,3 @@
-import { ticketLines } from "./ticketMarkers.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -97,7 +96,7 @@ export function scope(ws: Worksheet, snap: Snapshot, target: string, commit: str
   }
   const prefix = `Specslate-Owns: ${ws.id}/`;
   for (const t of open) {
-    for (const line of ticketLines(t.body)) {
+    for (const line of t.body.split("\n")) {
       if (!line.startsWith(prefix)) continue;
       const [id, previousVersion] = line.slice(prefix.length).split(" ");
       if (id) recordOwner(t.id, id, previousVersion);
@@ -157,7 +156,7 @@ function inspectContent(ticket: BoardTicket, filed: Snapshot, dir: string, keys:
     issues.push("Remove conflicting guidance about the published specification from the title or description.");
   }
   const section = ticket.body.split("## Snapshot files").slice(1).at(-1) ?? "";
-  const lines = ticketLines(section);
+  const lines = section.split("\n");
   if (!commit || !lines.includes("Specslate-Spec-Commit: " + commit) || !section.includes("git show " + commit + ":<path>"))
     issues.push("Restore the Git reference to the published specification.");
   const declared = section.match(/The linked files are the specification for snapshot (\d+)\./);
@@ -294,7 +293,7 @@ export function compileReview(input: Scope, raw: unknown, related: RelatedContex
       ...section("## Related documents", [...new Set(references)]),
       `Specslate · ${ws.title} · snapshot ${snap.number} (${snap.id}) · branch ${snap.branchId} · code review base ${commit}`,
     ].join("\n\n");
-    if (/^(?:Specslate|Autospec)-(Ref|Owns|Spec-Commit):/m.test(body) || /[\r\n\0]/.test(t.title)) throw new Error("Invalid ticket title or reserved Specslate marker.");
+    if (/^Specslate-(Ref|Owns|Spec-Commit):/m.test(body) || /[\r\n\0]/.test(t.title)) throw new Error("Invalid ticket title or reserved Specslate marker.");
     return {
       key: t.key, ref, title: t.title, revision, corrections, dependsOn: [...dependsOn], blockers, decisionIds: t.decisionIds,
       body: [body, "", ...t.owns.map((name) => `Specslate-Owns: ${ws.id}/${name} ${version(current, name)}`), `Specslate-Ref: ${ref}`].join("\n"),
