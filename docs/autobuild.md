@@ -11,7 +11,7 @@ Design proposal for Autobuild 2.x
 | 3C | Establish acceptance evidence for individual criteria | Deferred |
 | 4 | Propose spec iterations from build decisions | Implemented |
 
-See [setup and usage](../README.md#preparing-an-autobuild-handoff) for the current workflow.
+See [setup and usage](guide.md#preparing-an-autobuild-handoff) for the current workflow.
 
 Use **Prepare build** beside **Publish spec** on a completed snapshot. The review should answer three questions before anyone starts work. What already works? What will change? Which decisions are still open?
 
@@ -97,7 +97,7 @@ On retry, match the new reference and exact body to the original ticket ID. Reco
 
 ## Tracking and implementation evidence
 
-Use the [Builds view](../README.md#tracking-builds) for a read-only projection of local filings. Follow the selected snapshot’s parents, including merged designs. Within each snapshot, prefer the newest filing for a given item. Check the board identity, target and saved ticket contents before attributing work. Match `ab --json ticket list --all` and `ab --json build list --all` by ticket ID and target. Keep all attempts visible and assess the newest attempt. Fetch the latest receipt with `ab --json build show <slug>`.
+Use the [Builds view](guide.md#tracking-builds) for a read-only projection of local filings. Follow the selected snapshot’s parents, including merged designs. Within each snapshot, prefer the newest filing for a given item. Check the board identity, target and saved ticket contents before attributing work. Match `ab --json ticket list --all` and `ab --json build list --all` by ticket ID and target. Keep all attempts visible and assess the newest attempt. Fetch the latest receipt with `ab --json build show <slug>`.
 
 For a local merge, confirm the merged revision is reachable from the selected tip. Check the receipt’s clean flag, commands, Git tree and commit, including ancestry from publication through verification to merge. The tested commit and the merge commit may differ. Compare files changed between publication and verification against subsequent differences on the target, excluding specification and worksheet files. This conservative check can flag unrelated edits in shared files and miss behavioral regressions elsewhere. Unavailable history, including an untraceable squash, requires review.
 

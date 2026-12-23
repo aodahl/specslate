@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build and smoke-test the npm package
+        run: |
+          npm pack
+          archive="$PWD/specslate-$(node -p "require('./package.json').version").tgz"
+          tar -xOf "$archive" package/dist/THIRD_PARTY_NOTICES.md > "$RUNNER_TEMP/notices.md"
+          grep -Fq '## @xyflow/react ' "$RUNNER_TEMP/notices.md"
+          grep -Fq '## react ' "$RUNNER_TEMP/notices.md"
+          cd "$RUNNER_TEMP"
+          npm install --global --prefix "$RUNNER_TEMP/global" "$archive"
+          mkdir example
+          cd example
+          "$RUNNER_TEMP/global/bin/specslate" init --shared
+          test -s .specslate/rules/questions.md
+          npx --yes --package="$archive" specslate --help

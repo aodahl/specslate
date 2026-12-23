@@ -180,7 +180,7 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
           {snapshot.summary}
         </div>
         <div className="muted frame-stats">
-          {snapshot.requirements.length} requirements docs · {reqs} user stories · {snapshot.architecture.length} architecture docs · {adrs} ADRs
+          {snapshot.requirements.length} requirements doc{snapshot.requirements.length === 1 ? "" : "s"} · {reqs} user {reqs === 1 ? "story" : "stories"} · {snapshot.architecture.length} architecture doc{snapshot.architecture.length === 1 ? "" : "s"} · {adrs} ADR{adrs === 1 ? "" : "s"}
           {hasBefore && ` · ${added} new, ${changed} changed${removed ? `, ${removed} removed` : ""}`}
         </div>
       </div>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move · Departures</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f2;color:#152f31;font:17px system-ui}
+header{background:#103b39;color:white;padding:28px 7% 80px}
+nav,section,article,aside{display:flex;align-items:center;justify-content:space-between;gap:16px}
+nav,main{max-width:900px;margin:auto}
+strong{font-size:28px;letter-spacing:-1px}
+strong span{color:#adf4a0}
+main{margin:-52px auto;padding:0 14px}
+section,article{background:white;border:1px solid #dbe3dc;border-radius:16px;padding:24px}
+section{box-shadow:0 6px 20px #113c3910}
+label{flex:1;font-size:14px;font-weight:600}
+select,button{font:inherit;color:inherit;cursor:pointer;border:1px solid #cad8d2;background:white;border-radius:9px;padding:12px}
+select{display:block;width:100%;margin-top:6px;font-size:18px}
+button{background:#103b39;color:white;border:0}
+#swap{margin-top:20px;font-size:21px;padding:10px 16px}
+h1{font-size:24px;letter-spacing:-.7px}
+small{color:#586d6c}
+article{margin:10px 0;padding:20px 24px}
+b{font-size:23px}
+i{display:inline-block;width:48px;height:2px;background:#8da29f;vertical-align:middle;margin:0 14px}
+em{font:600 14px system-ui;background:#e1f5e6;color:#166342;border-radius:30px;padding:7px 13px}
+.delay{background:#fff0ce;color:#8a4b05}
+.cancel{background:#ffe4e1;color:#9c3035}
+#saved{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+@media(max-width:650px){section{display:grid;gap:6px}#swap{margin:0}article{display:grid}aside{flex-wrap:wrap}b{font-size:18px}}
+</style>
+<header><nav><strong><span>↗</span> Move</strong> GO Transit · Sample timetable</nav></header>
+<main>
+<section>
+<label>From<select id="from"></select></label>
+<button id="swap" aria-label="Swap stations">⇄</button>
+<label>To<select id="to"></select></label>
+</section>
+<div id="saved"></div>
+<aside><h1>Next departures</h1><small>Today · Sample times</small></aside>
+<div id="trips" aria-live="polite"></div>
+</main>
+<script>
+const live = false;
+const favourites = false;
+const stations = ['Union Station','Exhibition','Mimico','Long Branch','Port Credit','Clarkson','Oakville'];
+const minutes = [0,8,15,22,30,37,44];
+const from = document.querySelector('#from'), to = document.querySelector('#to');
+for (const select of [from,to]) {
+  stations.forEach(name => select.add(new Option(name)));
+  select.onchange = render;
+}
+to.selectedIndex = 4;
+function route(a,b) {
+  from.selectedIndex = a;
+  to.selectedIndex = b;
+  render();
+}
+document.querySelector('#swap').onclick = () => route(to.selectedIndex,from.selectedIndex);
+const saved = new Map();
+function time(n) {
+  return Math.floor(n/60) + ':' + String(n%60).padStart(2,'0') + ' AM';
+}
+function render() {
+  const a = from.selectedIndex, b = to.selectedIndex;
+  const trips = document.querySelector('#trips');
+  const bar = document.querySelector('#saved');
+  bar.replaceChildren();
+  if (favourites) {
+    const key = a + '-' + b;
+    if (a !== b) {
+      const toggle = document.createElement('button');
+      toggle.textContent = saved.has(key) ? '★ Remove favourite' : '☆ Save route';
+      toggle.onclick = () => {
+        if (saved.has(key)) saved.delete(key);
+        else saved.set(key,[a,b]);
+        render();
+      };
+      bar.append(toggle);
+    }
+    for (const [x,y] of saved.values()) {
+      const link = document.createElement('button');
+      link.textContent = stations[x] + ' → ' + stations[y];
+      link.onclick = () => route(x,y);
+      bar.append(link);
+    }
+  }
+  if (a === b) {
+    trips.textContent = 'Choose two different stations.';
+    return;
+  }
+  const duration = Math.abs(minutes[a]-minutes[b]);
+  trips.innerHTML = [480,510,540,570].map((start,i) => {
+    const dep = start + (a < b ? minutes[a] : 44-minutes[a]);
+    const status = ['On time','8 min late','Cancelled','On time'][i];
+    return '<article><b>'+time(dep)+'<i></i>'+time(dep+duration)+'</b><small>'+duration+' min · Direct</small>'+
+      (live ? '<em class="'+['','delay','cancel',''][i]+'">'+status+'</em>' : '')+'</article>';
+  }).join('');
+}
+render();
+</script>
+</html>

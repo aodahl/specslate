@@ -1,7 +1,6 @@
 {
   "name": "specslate",
   "version": "0.1.0",
-  "private": true,
   "description": "Specslate: turn a product prompt into requirements, architecture decisions and wireframes, drawn on a zoomable worksheet",
   "type": "module",
   "engines": {
@@ -9,11 +8,14 @@
   },
   "scripts": {
     "dev": "tsx server/cli.ts up --dev",
-    "build": "vite build && node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.server.json",
+    "build": "npm run build:frontend && node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\" && tsc -p tsconfig.server.json",
     "start": "node lib/server/cli.js up",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "demo": "npm run build:frontend && tsx demo/start.ts",
+    "prepublishOnly": "npm run typecheck && npm test",
+    "build:frontend": "vite build && node scripts/notices.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.332",
@@ -40,5 +42,20 @@
     "lib",
     "dist",
     "rules"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aodahl/specslate.git"
+  },
+  "homepage": "https://github.com/aodahl/specslate#readme",
+  "bugs": "https://github.com/aodahl/specslate/issues",
+  "keywords": [
+    "specification",
+    "requirements",
+    "wireframes",
+    "architecture-decision-records",
+    "claude-code",
+    "cli"
   ]
 }
