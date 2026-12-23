@@ -43,7 +43,7 @@ export function ticketFiles(snap: Snapshot, dir: string, keys: string[]) {
 }
 
 type Publication = Pick<BuildReview, "commit" | "target" | "publication">;
-const manifestName = ".autospec.json";
+const manifestName = ".specslate.json";
 const managedPath = /^(README\.md|(?:requirements|architecture)\/[a-z0-9][a-z0-9-]*\.md|wireframes\/[a-z0-9][a-z0-9-]*\.html)$/;
 
 /** Exclude prior publications from implementation searches, keeping unrelated files readable. */
@@ -69,7 +69,7 @@ async function previousPublication(ws: Worksheet, dir: string, commit: string, f
   const conflict = new Error(`Refusing to overwrite ${dir}. Check the worksheet identity and edits to published files.`);
   if (!blobs.get(name) || (name === manifestName && blobs.has(MANIFEST))) throw conflict;
   const data = JSON.parse(await git("cat-file", "blob", blobs.get(name)!));
-  if (data?.tool !== "autospec" || data.worksheetId !== ws.id || !Number.isSafeInteger(data.snapshot) || !Array.isArray(data.files)) throw conflict;
+  if (data?.tool !== "specslate" || data.worksheetId !== ws.id || !Number.isSafeInteger(data.snapshot) || !Array.isArray(data.files)) throw conflict;
   owned.add(name);
   // Legacy manual exports had no blob IDs. Only adopt a reproducible export.
   const prior = ws.snapshots.find((s) => s.number === data.snapshot);
@@ -79,7 +79,7 @@ async function previousPublication(ws: Worksheet, dir: string, commit: string, f
     if (typeof path !== "string" || !managedPath.test(path) || !blobs.get(path)) throw conflict;
     if (legacy) {
       let expected = legacy.get(path);
-      if (path === "README.md") expected = expected?.replace(/exported from autospec on [\d-]+/, `exported from autospec on ${data.exportedAt.slice(0, 10)}`);
+      if (path === "README.md") expected = expected?.replace(/exported from specslate on [\d-]+/, `exported from specslate on ${data.exportedAt.slice(0, 10)}`);
       if (expected !== await git("cat-file", "blob", blobs.get(path)!)) throw conflict;
     } else if (data.blobs?.[path] !== blobs.get(path)) throw conflict;
     owned.add(path);
@@ -100,7 +100,7 @@ async function snapshotTree(ws: Worksheet, snap: Snapshot, review: Publication, 
   if (dir !== publicationDir(ws, snap) || title !== ws.title) throw new Error("Publication changed. Refresh the review.");
   const { owned, blobs } = await previousPublication(ws, dir, review.commit, features);
   const files = exportFiles(ws, snap, features, dir, snap.createdAt);
-  const temp = await mkdtemp(join(tmpdir(), "autospec-index-"));
+  const temp = await mkdtemp(join(tmpdir(), "specslate-index-"));
   const index = join(temp, "index");
   const git = (args: string[], input?: string) => gitCommand(ws.folder, args, input, index);
   try {
@@ -115,7 +115,7 @@ async function snapshotTree(ws: Worksheet, snap: Snapshot, review: Publication, 
     };
     for (const [path, content] of files) hashes[path] = await add(path, content);
     const manifest = {
-      tool: "autospec", worksheetId: ws.id, snapshotId: snap.id, snapshot: snap.number, branchId: snap.branchId,
+      tool: "specslate", worksheetId: ws.id, snapshotId: snap.id, snapshot: snap.number, branchId: snap.branchId,
       createdAt: snap.createdAt, implementation: "unverified", files: [...files.keys()].sort(), blobs: hashes,
     };
     await add(manifestName, JSON.stringify(manifest, null, 2) + "\n");
@@ -152,7 +152,7 @@ export async function publishSnapshot(
   const tree = await snapshotTree(ws, snap, review, features);
   if (!tree) return base;
   const git = (...args: string[]) => gitCommand(folder, args);
-  const sha = (await git("commit-tree", tree, "-p", base, "-m", `Publish Autospec snapshot ${snap.number} for ${publication.title}`)).trim();
+  const sha = (await git("commit-tree", tree, "-p", base, "-m", `Publish Specslate snapshot ${snap.number} for ${publication.title}`)).trim();
   await remember(sha);
   const ref = `refs/heads/${target}`;
   const checkedOut = (await git("worktree", "list", "--porcelain", "-z")).split("\0").filter((v) => v === `branch ${ref}`);
@@ -172,7 +172,7 @@ export async function publishSnapshot(
     // Git updates just the published paths and refuses conflicting index or working tree changes.
     await git("merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", sha);
   } else {
-    await git("update-ref", "-m", "Publish Autospec snapshot", ref, sha, base);
+    await git("update-ref", "-m", "Publish Specslate snapshot", ref, sha, base);
   }
   if (await revision(folder, target) !== sha) throw moved;
   return sha;

@@ -1,4 +1,4 @@
-# From an Autospec snapshot to Autobuild tickets
+# From a Specslate snapshot to Autobuild tickets
 
 Design proposal for Autobuild 2.x
 
@@ -15,11 +15,11 @@ See [setup and usage](../README.md#preparing-an-autobuild-handoff) for the curre
 
 Use **Prepare build** beside **Publish spec** on a completed snapshot. The review should answer three questions before anyone starts work. What already works? What will change? Which decisions are still open?
 
-Autospec owns the intended behavior and its rationale. The target Git revision shows what exists. Autobuild owns implementation, verification and delivery. Keep these records separate so a new iteration, a partially finished build and a manual code change can all coexist.
+Specslate owns the intended behavior and its rationale. The target Git revision shows what exists. Autobuild owns implementation, verification and delivery. Keep these records separate so a new iteration, a partially finished build and a manual code change can all coexist.
 
 ## What the user would see
 
-Suppose snapshot 8 shortens invitation lifetimes and introduces resending. The user chooses the Git target `main`. Autospec shows the target commit and the configured ticket destination, then proposes the following review.
+Suppose snapshot 8 shortens invitation lifetimes and introduces resending. The user chooses the Git target `main`. Specslate shows the target commit and the configured ticket destination, then proposes the following review.
 
 | Criterion | Evidence on the target or board | Proposal |
 | --- | --- | --- |
@@ -46,11 +46,11 @@ An example of ticket A after review follows.
 
 If resends depend on the new expiry rule, B has A as a blocker. If both can ship independently, leave them unblocked. The removal question only holds up work affected by its answer.
 
-## How Autospec prepares the review
+## How Specslate prepares the review
 
-1. **Pin the inputs.** Capture the worksheet, branch and snapshot IDs, repository, Git target and its commit. An Autospec branch need not have a corresponding Git branch. Inspect the target tree, excluding changes that exist only in the editor's checkout. If the target moves before filing, stop and require a fresh review.
-2. **Enumerate scope in code.** Walk the selected snapshot's stories and criteria. Use worksheet ID, document key and item ID together. Check for duplicate IDs. Compare each open Autospec ticket’s recorded version of its criteria and applicable architecture decisions with the selected snapshot. Compare previous deliveries and flag stale evidence. Include removals for review. The worksheet's previous-round diff and small-change flag are display aids. Even a one-word edit can change behavior.
-3. **Assess coverage with a read-only agent.** Give it the current spec, relevant code, tests, and matching open and completed tickets. On first use examine every criterion. The review agent sees the selected snapshot separately from the implementation at the review commit. Git searches exclude prior publications for this feature. Observations about older files belong in review evidence. Autospec supplies the authoritative file paths and pins the publication commit when filing or revising tickets. Distinguish code inspection from a passing behavior check. Show uncertainty when evidence is weak. A missing test alone does not establish a missing feature.
+1. **Pin the inputs.** Capture the worksheet, branch and snapshot IDs, repository, Git target and its commit. A Specslate branch need not have a corresponding Git branch. Inspect the target tree, excluding changes that exist only in the editor's checkout. If the target moves before filing, stop and require a fresh review.
+2. **Enumerate scope in code.** Walk the selected snapshot's stories and criteria. Use worksheet ID, document key and item ID together. Check for duplicate IDs. Compare each open Specslate ticket’s recorded version of its criteria and applicable architecture decisions with the selected snapshot. Compare previous deliveries and flag stale evidence. Include removals for review. The worksheet's previous-round diff and small-change flag are display aids. Even a one-word edit can change behavior.
+3. **Assess coverage with a read-only agent.** Give it the current spec, relevant code, tests, and matching open and completed tickets. On first use examine every criterion. The review agent sees the selected snapshot separately from the implementation at the review commit. Git searches exclude prior publications for this feature. Observations about older files belong in review evidence. Specslate supplies the authoritative file paths and pins the publication commit when filing or revising tickets. Distinguish code inspection from a passing behavior check. Show uncertainty when evidence is weak. A missing test alone does not establish a missing feature.
 4. **Group by independently testable outcome.** Start with one story, combine closely coupled stories, and split large ones where separate changes can be verified and merged independently. Give each gap one owning ticket. Other tickets may cite it as a constraint. A binding ADR change can justify separate migration work even when the stories are unchanged. Ask for a checkable outcome in that case.
 5. **Validate the proposal.** Every criterion must be accounted for, including preserved behavior, work already underway, explicit deferrals and open questions. Reject unknown IDs, duplicate ownership and dependency cycles. Require an explicit decision before removing behavior. Show the proposed ticket bodies and destination before writing.
 
@@ -69,9 +69,9 @@ The selected snapshot defines the desired result. Each ticket should stand alone
 
 The first version targets an initialized local Autobuild 2.x board. Use the repository's [CLI](https://github.com/defrex/autobuild/blob/main/skills/guide/references/cli.md#tickets) from the server. **Commit snapshot and file in triage** publishes the reviewed snapshot before writing to the board. A temporary Git index starts at the reviewed commit, so unrelated working and staged changes are excluded. The selected local branch fast-forwards to the snapshot commit. No push is performed. Identical files reuse the target commit. A conflicting edit stops submission.
 
-**Publish spec** and submission write the same `specs/<feature>/` folder. Its README describes intended behavior and `.autospec.json` records the snapshot and managed file identities. Use Git history for earlier publications. Preserve legacy archives while tickets still reference them.
+**Publish spec** and submission write the same `specs/<feature>/` folder. Its README describes intended behavior and `.specslate.json` records the snapshot and managed file identities. Use Git history for earlier publications. Preserve legacy archives while tickets still reference them.
 
-Keep the latest design on each Autospec branch, the published snapshot on each Git branch, and filed ticket receipts distinct. Publication precedes ticket creation, so it can succeed even when filing fails. Implementation stays unverified until evidence is available. A future verification step should track individual criteria and identify the last fully implemented snapshot only when all of its criteria have been verified.
+Keep the latest design on each Specslate branch, the published snapshot on each Git branch, and filed ticket receipts distinct. Publication precedes ticket creation, so it can succeed even when filing fails. Implementation stays unverified until evidence is available. A future verification step should track individual criteria and identify the last fully implemented snapshot only when all of its criteria have been verified.
 
 Save the candidate commit ID before advancing the branch so a retry can recognize it after an interruption. Record the original code review commit separately. Before creating the first ticket, pin every body to the full specification commit and save the bodies. Each ticket lists the index and relevant requirements, architecture and wireframe paths. Read them with `git show <commit>:<path>` even when the current checkout has newer files.
 
@@ -101,7 +101,7 @@ Use the [Builds view](../README.md#tracking-builds) for a read-only projection o
 
 For a local merge, confirm the merged revision is reachable from the selected tip. Check the receipt’s clean flag, commands, Git tree and commit, including ancestry from publication through verification to merge. The tested commit and the merge commit may differ. Compare files changed between publication and verification against subsequent differences on the target, excluding specification and worksheet files. This conservative check can flag unrelated edits in shared files and miss behavioral regressions elsewhere. Unavailable history, including an untraceable squash, requires review.
 
-Recompute on refresh from the local review archive, board and Git history. A missing local archive means coverage is unknown. Build receipts can show passing checks while leaving acceptance unverified. Stage 3C is deferred. Autobuild owns testing and review. Autospec reports delivery evidence and leaves criterion acceptance unverified.
+Recompute on refresh from the local review archive, board and Git history. A missing local archive means coverage is unknown. Build receipts can show passing checks while leaving acceptance unverified. Stage 3C is deferred. Autobuild owns testing and review. Specslate reports delivery evidence and leaves criterion acceptance unverified.
 
 ## Decisions during a build
 
@@ -109,7 +109,7 @@ Answer questions in [Autobuild](https://www.autobuild.run/docs/operating/). Keep
 
 **Build discussion** reads a selected attempt’s messages on demand. Resolve the channel through the filed ticket, board, target, build ID and `ab --json build show`. Use `ab --json msg read` to preview messages, including a reply’s thread root when available. Recheck both source texts before starting the proposal. The agent receives the reviewed text. Keep attachments and unrelated messages out of the round.
 
-**Start proposal round** creates an Autospec branch from the filed snapshot and its first round together. Persist the source snapshot, Git target and pinned revision, ticket, build, channel, message, thread, author and timestamp. Reusing a build and message ID opens the original branch. Failed steps can be retried there. A new message can start a different proposal.
+**Start proposal round** creates a Specslate branch from the filed snapshot and its first round together. Persist the source snapshot, Git target and pinned revision, ticket, build, channel, message, thread, author and timestamp. Reusing a build and message ID opens the original branch. Failed steps can be retried there. A new message can start a different proposal.
 
 Review the diff and explicitly merge into the destination design branch. A diverged branch goes through normal merge reconciliation. Check the active ticket in Autobuild before filing further work. No messages, ticket changes, publication or Git operations are triggered by accepting a design change.
 

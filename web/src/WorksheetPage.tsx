@@ -164,7 +164,7 @@ export function WorksheetPage({ id }: { id: string }) {
 
 /** The groups and loops unravelled on this worksheet. A view of the worksheet, so kept in this browser, not in the worksheet. */
 function useUnravelled(worksheetId: string): [ReadonlySet<string>, (id: string) => void] {
-  const key = `autospec.unravelled.${worksheetId}`;
+  const key = `specslate.unravelled.${worksheetId}`;
   const [set, setSet] = useState<ReadonlySet<string>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);

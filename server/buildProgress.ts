@@ -34,7 +34,7 @@ async function inspect(folder: string, base: string, target: string, build: Boar
       return warn("Verification does not match the merged history.");
     if (!await contains(receipt.commit_sha, base)) return warn("The checked revision does not include the published specification.");
     // Conservative approximation of the implementation footprint, including deletions and renames.
-    const paths = new Set((await changed(base, receipt.commit_sha)).filter((p) => !p.startsWith("specs/") && !p.startsWith(".autospec/")));
+    const paths = new Set((await changed(base, receipt.commit_sha)).filter((p) => !p.startsWith("specs/") && !p.startsWith(".specslate/")));
     if (!paths.size) return warn("No implementation changes found since publication.");
     if (receipt.commit_sha !== target && (await changed(receipt.commit_sha, target)).some((p) => paths.has(p)))
       return warn("Files changed since verification, possibly through a revert.");
@@ -85,7 +85,7 @@ export async function progress(
     tickets.push(row);
     for (const key of keys) {
       if (!current.has(key) || owners.has(key)) continue;
-      const marker = `Autospec-Owns: ${ws.id}/${key} ${version(current, key)}`;
+      const marker = `Specslate-Owns: ${ws.id}/${key} ${version(current, key)}`;
       const reason = !ticket.body.split("\n").includes(marker) || wireframes(snapshot, key) !== wireframes(snap, key)
         ? "The specification or its constraints changed after filing." : row.reason;
       owners.set(key, { ticket: row, reason });

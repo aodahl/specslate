@@ -15,18 +15,18 @@ export { slug };
  *   requirements/<key>.md
  *   architecture/<key>.md
  *   wireframes/<key>.html
- *   .autospec-export.json      which worksheet wrote the files, and which files
+ *   .specslate-export.json      which worksheet wrote the files, and which files
  *
  * Exporting again overwrites those files and removes the ones the snapshot no
- * longer has. Autospec only ever removes files it wrote, and it won't write
+ * longer has. Specslate only ever removes files it wrote, and it won't write
  * into a folder that holds anything else unless that is an earlier export of
  * the same worksheet.
  */
 
-export const MANIFEST = ".autospec-export.json";
+export const MANIFEST = ".specslate-export.json";
 
 interface Manifest {
-  tool: "autospec";
+  tool: "specslate";
   worksheetId: string;
   snapshot: number;
   exportedAt: string;
@@ -45,7 +45,7 @@ export function checkExportDir(dir: string): string {
   const clean = normalize(trimmed).split(sep).join("/");
   if (clean === ".") throw new Error("Export into a subfolder, not the worksheet's folder itself.");
   if (clean === ".." || clean.startsWith("../")) throw new Error("The export folder must be inside the worksheet's folder.");
-  if (clean.split("/").some((p) => p === ".git" || p === ".autospec" || p === "node_modules")) throw new Error(`Autospec doesn't export into ${clean}.`);
+  if (clean.split("/").some((p) => p === ".git" || p === ".specslate" || p === "node_modules")) throw new Error(`Specslate doesn't export into ${clean}.`);
   return clean;
 }
 
@@ -86,9 +86,9 @@ export function exportFiles(ws: Worksheet, snap: Snapshot, features: FeatureSumm
             "**Implementation status · Unverified**", "",
             "These files describe intended behavior. Publishing does not confirm that tickets were filed or that the code implements this snapshot.",
             "Check Autobuild for ticket progress. For older tickets, read the files at the Git commit pinned in the ticket.", "",
-            `Autospec branch ${snap.branchId} · captured ${snapshotDate} · ${snap.id}`,
+            `Specslate branch ${snap.branchId} · captured ${snapshotDate} · ${snap.id}`,
           ].join("\n")
-        : `Snapshot ${snap.number}, exported from autospec on ${new Date().toISOString().slice(0, 10)}.`,
+        : `Snapshot ${snap.number}, exported from specslate on ${new Date().toISOString().slice(0, 10)}.`,
       "",
       snap.summary,
       "",
@@ -141,7 +141,7 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
   // An automatic build archive can predate the first manual export. Leave it intact.
   const entries = await readdir(realTarget);
   if (!previous && entries.length && !(entries.length === 1 && entries[0] === "snapshots" && await hasBuildArchive(realTarget, ws.id))) {
-    throw new Error(`${dir} already holds files autospec didn't write. Choose an empty or new folder.`);
+    throw new Error(`${dir} already holds files specslate didn't write. Choose an empty or new folder.`);
   }
 
   const files = exportFiles(ws, snap, features, dir);
@@ -159,7 +159,7 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
     await rm(file, { force: true });
     await rmdirIfEmpty(dirname(file), realTarget);
   }
-  const manifest: Manifest = { tool: "autospec", worksheetId: ws.id, snapshot: snap.number, exportedAt: new Date().toISOString(), files: [...files.keys()].sort() };
+  const manifest: Manifest = { tool: "specslate", worksheetId: ws.id, snapshot: snap.number, exportedAt: new Date().toISOString(), files: [...files.keys()].sort() };
   await writeAtomic(join(realTarget, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   return files.size;
 }
@@ -167,7 +167,7 @@ export async function exportSnapshot(ws: Worksheet, snap: Snapshot, exportDir: s
 async function readManifest(dir: string): Promise<Manifest | null> {
   try {
     const m = JSON.parse(await readFile(join(dir, MANIFEST), "utf8")) as Partial<Manifest>;
-    if (m.tool !== "autospec" || typeof m.worksheetId !== "string" || !Array.isArray(m.files)) return null;
+    if (m.tool !== "specslate" || typeof m.worksheetId !== "string" || !Array.isArray(m.files)) return null;
     return { ...(m as Manifest), files: m.files.filter((f): f is string => typeof f === "string" && !f.split("/").includes("..")) };
   } catch {
     return null;
@@ -188,7 +188,7 @@ async function rmdirIfEmpty(dir: string, stop: string): Promise<void> {
   }
 }
 
-export const BUILD_MANIFEST = ".autospec-snapshot.json";
+export const BUILD_MANIFEST = ".specslate-snapshot.json";
 
 async function hasBuildArchive(parent: string, worksheetId: string): Promise<boolean> {
   const dir = join(parent, "snapshots");
@@ -200,7 +200,7 @@ async function hasBuildArchive(parent: string, worksheetId: string): Promise<boo
     const manifest = join(dir, entry.name, BUILD_MANIFEST);
     if (await realpath(manifest).catch(() => "") !== manifest) return false;
     const data = await readFile(manifest, "utf8").then(JSON.parse).catch(() => null);
-    if (data?.worksheetId !== worksheetId || data.tool !== "autospec") return false;
+    if (data?.worksheetId !== worksheetId || data.tool !== "specslate") return false;
   }
   return true;
 }

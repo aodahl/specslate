@@ -26,7 +26,7 @@ const config = fetch("/api/config", { cache: "no-store" }).then((res): Promise<C
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: { "content-type": "application/json", "x-autospec-instance": (await config).instance },
+    headers: { "content-type": "application/json", "x-specslate-instance": (await config).instance },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {

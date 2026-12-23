@@ -7,7 +7,7 @@ import { FolderReader, globToRegExp, isInside } from "../server/folder.ts";
 import { loadRules, rulesPrompt } from "../server/rules.ts";
 
 async function fixture(): Promise<{ root: string; outside: string; done: () => Promise<void> }> {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "autospec-folder-")));
+  const base = await realpath(await mkdtemp(join(tmpdir(), "specslate-folder-")));
   const root = join(base, "project");
   const outside = join(base, "outside");
   await mkdir(join(root, "docs"), { recursive: true });
@@ -86,22 +86,22 @@ test("isInside and globToRegExp", () => {
   assert.ok(!globToRegExp("src/**/*.ts").test("lib/a.ts"));
 });
 
-test("a folder's .autospec/rules replace built-in rules of the same name", async () => {
+test("a folder's .specslate/rules replace built-in rules of the same name", async () => {
   const { root, done } = await fixture();
   try {
     const builtIn = join(import.meta.dirname, "..", "rules");
     const before = await loadRules(root, builtIn);
     assert.deepEqual(before.map((r) => r.source), ["built-in", "built-in", "built-in", "built-in"]);
-    await mkdir(join(root, ".autospec", "rules"), { recursive: true });
-    await writeFile(join(root, ".autospec", "rules", "questions.md"), "Ask one question at a time.");
-    await writeFile(join(root, ".autospec", "rules", "unknown.md"), "Ignored.");
+    await mkdir(join(root, ".specslate", "rules"), { recursive: true });
+    await writeFile(join(root, ".specslate", "rules", "questions.md"), "Ask one question at a time.");
+    await writeFile(join(root, ".specslate", "rules", "unknown.md"), "Ignored.");
     const after = await loadRules(root, builtIn);
     const questions = after.find((r) => r.name === "questions.md")!;
     assert.equal(questions.source, "project");
     assert.equal(questions.text, "Ask one question at a time.");
     assert.equal(after.find((r) => r.name === "requirements.md")!.source, "built-in");
     const prompt = rulesPrompt(after);
-    assert.match(prompt, /<rules file="questions\.md" source="from the project's \.autospec\/rules\/questions\.md">/);
+    assert.match(prompt, /<rules file="questions\.md" source="from the project's \.specslate\/rules\/questions\.md">/);
     assert.doesNotMatch(prompt, /Ignored/);
   } finally {
     await done();

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const STORAGE_KEY = "autospec.theme";
+const STORAGE_KEY = "specslate.theme";
 const options = ["System", "Light", "Dark"] as const;
 type Theme = (typeof options)[number];
 

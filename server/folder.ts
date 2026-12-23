@@ -35,8 +35,8 @@ export const SKIPPED_DIRS = new Set([
   ".terraform",
 ]);
 
-/** Folders the agent doesn't see by their path from the project folder: Autospec private state. */
-export const SKIPPED_PATHS = new Set([".autospec"]);
+/** Folders the agent doesn't see by their path from the project folder: Specslate private state. */
+export const SKIPPED_PATHS = new Set([".specslate"]);
 
 /** Files the agent doesn't read, because they usually hold secrets. */
 const SECRET_FILE = /^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.npmrc|\.pypirc|\.netrc|\.pgpass|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i;

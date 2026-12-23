@@ -10,21 +10,21 @@ import { openDatabase } from "../server/database.ts";
 import { iterate, req } from "./history.ts";
 
 test("SQLite persists across moves, isolates projects and protects private data", async t => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "autospec-store-")));
+  const base = await realpath(await mkdtemp(join(tmpdir(), "specslate-store-")));
   t.after(() => rm(base, { recursive: true, force: true }));
   const a = join(base, "a"), moved = join(base, "moved");
-  await mkdir(join(a, ".autospec"), { recursive: true });
-  const store = new WorksheetStore(a, openDatabase(join(a, ".autospec/autospec.db")));
+  await mkdir(join(a, ".specslate"), { recursive: true });
+  const store = new WorksheetStore(a, openDatabase(join(a, ".specslate/specslate.db")));
   const one = await store.create("One", "specs/one");
   await store.update(one.id, w => void (w.title = "One, renamed"));
   assert.deepEqual((await store.list()).map(s => s.title), ["One, renamed"]);
   const reader = new FolderReader(a);
-  assert.match(await reader.list(".", 3), /autospec\/ \(skipped\)/);
-  await assert.rejects(reader.read(".autospec/autospec.db"), /isn't read/);
+  assert.match(await reader.list(".", 3), /specslate\/ \(skipped\)/);
+  await assert.rejects(reader.read(".specslate/specslate.db"), /isn't read/);
   assert.equal(await reader.search("One"), "No matches.");
   store.db.close();
   await rename(a, moved);
-  const fresh = new WorksheetStore(moved, openDatabase(join(moved, ".autospec/autospec.db")));
+  const fresh = new WorksheetStore(moved, openDatabase(join(moved, ".specslate/specslate.db")));
   assert.equal((await fresh.get(one.id)).folder, moved);
   assert.equal((await fresh.get(one.id)).title, "One, renamed");
   await fresh.remove(one.id);

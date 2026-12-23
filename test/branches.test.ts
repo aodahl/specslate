@@ -50,7 +50,7 @@ test("merging a branch whose target has nothing new takes it as it is, without t
   const { join } = await import("node:path");
   const { WorksheetStore } = await import("../server/store.ts");
   const { WorksheetAgent } = await import("../server/worksheetAgent.ts");
-  const folder = await realpath(await mkdtemp(join(tmpdir(), "autospec-merge-")));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "specslate-merge-")));
   try {
     const store = new WorksheetStore(folder, openDatabase(":memory:"));
     const created = await store.create("Lists", "specs/lists");

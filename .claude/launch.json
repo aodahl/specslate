@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "autospec",
+      "name": "specslate",
       "runtimeExecutable": "npx",
       "runtimeArgs": ["tsx", "server/main.ts"],
       "port": 8795

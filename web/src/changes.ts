@@ -20,7 +20,7 @@ export function baseSnapshot(ws: Worksheet, roundId: string): Snapshot | undefin
  * the worksheet. They are shown unless hidden.
  */
 export function useShowChanges(worksheetId: string): [(key: string) => boolean, (key: string, show: boolean) => void] {
-  const storageKey = `autospec.hiddenChanges.${worksheetId}`;
+  const storageKey = `specslate.hiddenChanges.${worksheetId}`;
   const [hidden, setHidden] = useState<Set<string>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(storageKey) ?? "[]") as string[]);
@@ -138,10 +138,10 @@ export function markWireframeChanges(before: string, after: string): WireframeCh
   };
   const mark = (el: Element, kind: "added" | "changed") => {
     const target = markable(el);
-    const was = target.getAttribute("data-autospec-change");
+    const was = target.getAttribute("data-specslate-change");
     // An added element stays "added"; anything else that changes inside a marked element keeps the outer mark.
     if (was === "added") return;
-    target.setAttribute("data-autospec-change", kind);
+    target.setAttribute("data-specslate-change", kind);
     if (!target.hasAttribute("title")) target.setAttribute("title", kind === "added" ? "Added in this version" : "Changed in this version");
   };
 
@@ -152,7 +152,7 @@ export function markWireframeChanges(before: string, after: string): WireframeCh
       for (const a of [...e.attributes]) if (a.name === "id" || a.name === "name" || a.name === "for" || a.name.startsWith("on")) e.removeAttribute(a.name);
       if (CODE.has(e.tagName)) e.remove();
     }
-    copy.setAttribute("data-autospec-removed", "");
+    copy.setAttribute("data-specslate-removed", "");
     copy.setAttribute("aria-hidden", "true");
     copy.setAttribute("inert", "");
     copy.setAttribute("title", "Removed in this version");
@@ -190,13 +190,13 @@ export function markWireframeChanges(before: string, after: string): WireframeCh
   const stylesChanged = code(old) !== code(now);
 
   const style = now.createElement("style");
-  style.id = "autospec-changes";
+  style.id = "specslate-changes";
   style.textContent = `
-[data-autospec-change="added"] { outline: 2px solid #1f8a4c !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px rgba(31, 138, 76, 0.16) !important; }
-[data-autospec-change="changed"] { outline: 2px solid #c27a12 !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px rgba(194, 122, 18, 0.16) !important; }
-[data-autospec-removed] { outline: 2px dashed #c0392b !important; outline-offset: 2px !important; opacity: 0.45 !important; text-decoration: line-through !important; text-decoration-color: #c0392b !important; pointer-events: none !important; }
-[data-autospec-removed] * { text-decoration: inherit !important; }
-body[data-autospec-change] { outline-offset: -4px !important; }`;
+[data-specslate-change="added"] { outline: 2px solid #1f8a4c !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px rgba(31, 138, 76, 0.16) !important; }
+[data-specslate-change="changed"] { outline: 2px solid #c27a12 !important; outline-offset: 2px !important; box-shadow: 0 0 0 6px rgba(194, 122, 18, 0.16) !important; }
+[data-specslate-removed] { outline: 2px dashed #c0392b !important; outline-offset: 2px !important; opacity: 0.45 !important; text-decoration: line-through !important; text-decoration-color: #c0392b !important; pointer-events: none !important; }
+[data-specslate-removed] * { text-decoration: inherit !important; }
+body[data-specslate-change] { outline-offset: -4px !important; }`;
   now.head.appendChild(style);
   return { html: sandboxHtml(now), added, changed, removed, stylesChanged };
 }

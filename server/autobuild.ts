@@ -12,7 +12,7 @@ function command(folder: string, file: string, args: string[], input = "", allow
     const child = execFile(file, args, { cwd: folder, env, timeout: 30_000, maxBuffer: 32_000_000 }, (err, stdout, stderr) => {
       if (err && !(allowNoMatch && err.code === 1 && !stderr)) {
         const reason = err.code === "ENOENT" && file !== "git"
-          ? "Autobuild CLI not found. Put ab 2.x on PATH or set AUTOSPEC_AB to its absolute path."
+          ? "Autobuild CLI not found. Put ab 2.x on PATH or set SPECSLATE_AB to its absolute path."
           : stderr.trim().slice(0, 800) || err.message.slice(0, 400);
         reject(new Error(reason));
       } else resolve(stdout);
@@ -97,7 +97,7 @@ async function regular(path: string) {
 
 /** Check config before calling the CLI. An external adapter can itself run a command, even when listing tickets. */
 export class LocalBoard {
-  constructor(readonly folder: string, private readonly binary = process.env.AUTOSPEC_AB || "ab") {}
+  constructor(readonly folder: string, private readonly binary = process.env.SPECSLATE_AB || "ab") {}
 
   private async run(args: string[], body?: string) {
     return JSON.parse(await command(this.folder, this.binary, ["--json", "ticket", ...args], body)) as unknown;
@@ -120,7 +120,7 @@ export class LocalBoard {
       const result = z.object({ tickets: z.object({ source: z.literal("local").optional() }).optional() }).safeParse(config);
       if (!result.success) throw new Error("Only local Autobuild boards are supported. Check tickets.source in your Autobuild configuration.");
     }
-    if (!/^ab 2\./.test(await command(this.folder, this.binary, ["--version"]))) throw new Error("Autospec requires Autobuild 2.x.");
+    if (!/^ab 2\./.test(await command(this.folder, this.binary, ["--version"]))) throw new Error("Specslate requires Autobuild 2.x.");
     const validation = await this.run(["validate"]);
     if (!z.object({ ok: z.literal(true), source: z.literal("local") }).safeParse(validation).success)
       throw new Error("Autobuild could not validate a local ticket board.");

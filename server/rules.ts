@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { isInside } from "./folder.ts";
 
 /**
- * The agent's writing rules: Markdown files that ship with autospec in rules/,
+ * The agent's writing rules: Markdown files that ship with specslate in rules/,
  * each of which a worksheet's folder can replace with a file of the same name
- * in .autospec/rules/. They are read again for every step, so an edit takes
+ * in .specslate/rules/. They are read again for every step, so an edit takes
  * effect at the agent's next step.
  */
 
@@ -13,11 +13,11 @@ export const RULE_FILES = ["requirements.md", "architecture.md", "questions.md",
 export type RuleFile = (typeof RULE_FILES)[number];
 
 /** Where a folder keeps its own rules, relative to the folder. */
-export const PROJECT_RULES_DIR = ".autospec/rules";
+export const PROJECT_RULES_DIR = ".specslate/rules";
 
 export interface Rule {
   name: RuleFile;
-  /** "built-in" for autospec's own file, "project" for the folder's. */
+  /** "built-in" for specslate's own file, "project" for the folder's. */
   source: "built-in" | "project";
   text: string;
 }

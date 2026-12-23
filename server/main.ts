@@ -24,8 +24,8 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
   const folder = store.folder;
   const config = { folder, instance: randomUUID() };
   const runner = new AgentRunner({
-    model: process.env.AUTOSPEC_MODEL,
-    effort: (process.env.AUTOSPEC_EFFORT || undefined) as Effort | undefined,
+    model: process.env.SPECSLATE_MODEL,
+    effort: (process.env.SPECSLATE_EFFORT || undefined) as Effort | undefined,
     cwd: folder,
   });
   const builds = new Builds((input) => analyze(input, runner, store), undefined, new ReviewStore(store.db), (ws) => otherFeatures(store, ws));
@@ -92,8 +92,8 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
     const query = new URL(req.url!, "http://localhost").searchParams;
     if (query.has("folder")) throw new HttpError(400, "Project selection is fixed at startup.");
     if (path === "/api/config" && method === "GET") return send(res, 200, config);
-    if ((method !== "GET" || req.headers["x-autospec-instance"]) && req.headers["x-autospec-instance"] !== config.instance)
-      throw new HttpError(409, "Autospec restarted. Reload this tab before making changes.");
+    if ((method !== "GET" || req.headers["x-specslate-instance"]) && req.headers["x-specslate-instance"] !== config.instance)
+      throw new HttpError(409, "Specslate restarted. Reload this tab before making changes.");
     if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list());
     if (path === "/api/worksheets" && method === "POST") {
       const b = await body<{ title?: string; prompt?: string }>(req);
@@ -215,7 +215,7 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
     }
     if (sub === "/builds" && method === "POST") {
       if (req.headers["content-type"]?.split(";")[0] !== "application/json" || req.headers["sec-fetch-site"] === "cross-site")
-        throw new HttpError(403, "Build requests must come from Autospec.");
+        throw new HttpError(403, "Build requests must come from Specslate.");
       const b = await body<{
         action?: string; snapshotId?: string; target?: string; commit?: string; reviewId?: string; selected?: string[];
         ticketId?: string; buildId?: string; limit?: number; messageId?: number; fingerprint?: string; prompt?: string;
@@ -307,7 +307,7 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
 
   const vite = !dev
     ? null
-    : await (await import("vite")).createServer({ root, server: { middlewareMode: true, fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.autospec/**"] } }, appType: "spa" });
+    : await (await import("vite")).createServer({ root, server: { middlewareMode: true, fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.specslate/**"] } }, appType: "spa" });
 
   const server = createServer((req, res) => {
     if (!/^((127\.0\.0\.1)|localhost)(:\d+)?$/.test(req.headers.host ?? "")) {
@@ -334,7 +334,7 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
 
   server.listen(port, "127.0.0.1", () => {
     const address = server.address();
-    if (address && typeof address !== "string") console.log(`Autospec on http://127.0.0.1:${address.port}`);
+    if (address && typeof address !== "string") console.log(`Specslate on http://127.0.0.1:${address.port}`);
   });
   return server;
 }

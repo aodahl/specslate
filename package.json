@@ -1,8 +1,8 @@
 {
-  "name": "autospec",
+  "name": "specslate",
   "version": "0.1.0",
   "private": true,
-  "description": "Autospec: turn a product prompt into requirements, architecture decisions and wireframes, drawn on a zoomable worksheet",
+  "description": "Specslate: turn a product prompt into requirements, architecture decisions and wireframes, drawn on a zoomable worksheet",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -34,7 +34,7 @@
     "vite": "^8.4.0"
   },
   "bin": {
-    "autospec": "lib/server/cli.js"
+    "specslate": "lib/server/cli.js"
   },
   "files": [
     "lib",

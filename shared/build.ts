@@ -75,7 +75,7 @@ export function pinTicket(body: string, commit: string) {
   if (at < 0) throw new Error("Missing snapshot references. Refresh the review.");
   const instruction = [
     heading, "",
-    `Autospec-Spec-Commit: ${commit}`,
+    `Specslate-Spec-Commit: ${commit}`,
     `Read each path below at this exact revision with \`git show ${commit}:<path>\`, even if the branch has a newer specification.`,
   ].join("\n");
   return body.slice(0, at) + instruction + body.slice(at + heading.length);

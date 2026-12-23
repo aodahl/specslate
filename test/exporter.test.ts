@@ -25,7 +25,7 @@ function wf(key: string, requirementsKey: string): Wireframe {
 }
 
 async function worksheet(): Promise<{ ws: Worksheet; done: () => Promise<void> }> {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), "autospec-export-")));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "specslate-export-")));
   const ws: Worksheet = { id: "11111111-1111-1111-1111-111111111111", title: "Meal planner", folder, exportDir: "specs/meal-planner", createdAt: "", updatedAt: "", branches: [{ id: "main", name: "main", createdAt: "" }], rounds: [], snapshots: [] };
   return { ws, done: () => rm(folder, { recursive: true, force: true }) };
 }
@@ -57,7 +57,7 @@ test("an export writes the documents, wireframes, an index and a manifest, with 
   }
 });
 
-test("exporting again replaces the files and removes only the ones autospec wrote before", async () => {
+test("exporting again replaces the files and removes only the ones specslate wrote before", async () => {
   const { ws, done } = await worksheet();
   try {
     const first = takeSnapshot(undefined, { requirements: [req("req-list")], architecture: [arch("arch-store", ["req-list"])], wireframes: [wf("wf-list", "req-list")] }, { roundId: "r1", branchId: "main", parents: [], number: 1, summary: "first" });
@@ -69,7 +69,7 @@ test("exporting again replaces the files and removes only the ones autospec wrot
     assert.ok(await exists(join(dir, "requirements", "req-list.md")));
     assert.ok(!(await exists(join(dir, "architecture"))), "an emptied folder is removed");
     assert.ok(!(await exists(join(dir, "wireframes"))));
-    assert.equal(await readFile(join(dir, "requirements", "notes.md"), "utf8"), "mine", "a file autospec didn't write stays");
+    assert.equal(await readFile(join(dir, "requirements", "notes.md"), "utf8"), "mine", "a file specslate didn't write stays");
   } finally {
     await done();
   }
@@ -86,12 +86,12 @@ test("an export won't write into a folder of someone else's files, another works
     await exportSnapshot(ws, snap, "specs/shared");
     await assert.rejects(exportSnapshot({ ...ws, id: "22222222-2222-2222-2222-222222222222" }, snap, "specs/shared"), /another worksheet/);
 
-    const outside = await realpath(await mkdtemp(join(tmpdir(), "autospec-outside-")));
+    const outside = await realpath(await mkdtemp(join(tmpdir(), "specslate-outside-")));
     try {
       await symlink(outside, join(ws.folder, "link"));
       await assert.rejects(exportSnapshot(ws, snap, "link/specs"), /outside/);
       await assert.rejects(access(join(outside, "specs")), /ENOENT/);
-      await assert.rejects(exportSnapshot(ws, snap, ".autospec/private"), /doesn't export/);
+      await assert.rejects(exportSnapshot(ws, snap, ".specslate/private"), /doesn't export/);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }

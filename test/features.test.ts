@@ -20,7 +20,7 @@ function req(key: string, title: string, related?: RequirementsDoc["related"]): 
 }
 
 test("a feature sees the folder's other features, checks links to them, and exports links between their folders", async () => {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), "autospec-features-")));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "specslate-features-")));
   try {
     const store = new WorksheetStore(folder, openDatabase(":memory:"));
     const recipes = await store.create("Recipes", "specs/recipes");

@@ -1,4 +1,4 @@
-# Autospec
+# Specslate
 
 Describe a feature or a whole product in a chat, and an agent turns it into specifications: requirements documents (user stories with acceptance criteria), architecture documents (Architecture Decision Records) and clickable wireframes. It reads your project folder and asks what it needs to know first. Each step is drawn on a zoomable, pannable worksheet:
 
@@ -10,42 +10,42 @@ The worksheet works like version control for the spec. Like git showing a branch
 
 ## Install and run
 
-Requires Node 22.13+ with built-in SQLite and Claude Code signed in on this machine. From the Autospec source checkout, install the CLI once for your user.
+Requires Node 22.13+ with built-in SQLite and Claude Code signed in on this machine. From the Specslate source checkout, install the CLI once for your user.
 
 ```bash
 npm ci
 npm install --global "$(npm pack --silent)"
 ```
 
-In the project you want to design, run the following commands.
+For an existing Autospec project, [upgrade its local files](#upgrading-from-autospec) first. In a new project, run the following commands.
 
 ```bash
-autospec init
-autospec up
+specslate init
+specslate up
 ```
 
-Open the loopback URL printed by the CLI. The home page lists this project's features. The launch directory is fixed for the lifetime of the server. You can use an ordinary directory or a Git checkout. Start another project on a different port with `autospec up --port 8796`. Use port 0 for an available port. Stop a running server with Ctrl+C before opening another writer in the same checkout.
+Open the loopback URL printed by the CLI. The home page lists this project's features. The launch directory is fixed for the lifetime of the server. You can use an ordinary directory or a Git checkout. Start another project on a different port with `specslate up --port 8796`. Use port 0 for an available port. Stop a running server with Ctrl+C before opening another writer in the same checkout.
 
 For development, run `npm run dev` from this source checkout. It uses the checkout itself as the project.
 
-Choose **System**, **Light** or **Dark** in either page header. Autospec remembers the choice in this browser. Wireframes retain their own design.
+Choose **System**, **Light** or **Dark** in either page header. Specslate remembers the choice in this browser. Wireframes retain their own design.
 
 ## Project storage and configuration
 
-`autospec up` initializes a new project automatically. The local SQLite database at `.autospec/autospec.db` stores conversations, rounds, branches, snapshots, documents, wireframes, agent sessions and build records. A fresh clone starts with an empty database. Published specifications travel through Git. Deleting a feature removes its worksheet and leaves exported files, build reviews and tickets intact.
+`specslate up` initializes a new project automatically. The local SQLite database at `.specslate/specslate.db` stores conversations, rounds, branches, snapshots, documents, wireframes, agent sessions and build records. A fresh clone starts with an empty database. Published specifications travel through Git. Deleting a feature removes its worksheet and leaves exported files, build reviews and tickets intact.
 
-- **Personal setup** uses `.autospec/autospec.toml`. The CLI adds Git exclusions inside `.autospec/` for private settings, SQLite files, backups and the writer lock.
-- **Shared setup** uses `autospec init --shared`. Review and commit the root `autospec.toml` and `.autospec/rules/` to share project settings and writing rules. Existing custom rules are preserved. For a personal project the command previews promotion. Run `autospec init --shared --yes` to apply it. Worksheet data stays local.
-- **Local preferences** go in ignored `.autospec/local.toml`. Set `port = 8796` to override the default. The CLI flag takes precedence over `PORT`, which takes precedence over that preference.
+- **Personal setup** uses `.specslate/specslate.toml`. The CLI adds Git exclusions inside `.specslate/` for private settings, SQLite files, backups and the writer lock.
+- **Shared setup** uses `specslate init --shared`. Review and commit the root `specslate.toml` and `.specslate/rules/` to share project settings and writing rules. Existing custom rules are preserved. For a personal project the command previews promotion. Run `specslate init --shared --yes` to apply it. Worksheet data stays local.
+- **Local preferences** go in ignored `.specslate/local.toml`. Set `port = 8796` to override the default. The CLI flag takes precedence over `PORT`, which takes precedence over that preference.
 
 Stop the server before using these maintenance commands.
 
-- `autospec backup` creates an integrity-checked SQLite copy in `.autospec/`. Keep an additional copy outside your checkout. To restore, stop Autospec, move the current database and any adjacent journal, WAL and SHM files to a safe directory, copy the selected backup to `.autospec/autospec.db`, then restart.
-- `autospec export DIRECTORY` writes one readable JSON file per worksheet, omitting the project root and agent session identifiers. Choose a private, empty destination outside the project. Exports contain chat history and drafts. Use a database backup for full recovery, including reviews and receipts.
+- `specslate backup` creates an integrity-checked SQLite copy in `.specslate/`. Keep an additional copy outside your checkout. To restore, stop Specslate, move the current database and any adjacent journal, WAL and SHM files to a safe directory, copy the selected backup to `.specslate/specslate.db`, then restart.
+- `specslate export DIRECTORY` writes one readable JSON file per worksheet, omitting the project root and agent session identifiers. Choose a private, empty destination outside the project. Exports contain chat history and drafts. Use a database backup for full recovery, including reviews and receipts.
 
 ## Project context
 
-- **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through autospec's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). The agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
+- **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through specslate's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). The agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
 - **It can bring its own writing rules** (see below).
 - **Publish spec** and filing Autobuild tickets share one specification folder per feature on the selected local Git branch.
 
@@ -66,7 +66,7 @@ The agent follows four Markdown files in [`rules/`](rules/):
 | `questions.md` | How the agent asks questions and records decisions |
 | `wireframes.md` | What the wireframes show and how |
 
-A project folder can replace any of them with a file of the same name in `.autospec/rules/`, for example `<folder>/.autospec/rules/requirements.md`. Rules are read again at every agent step, so an edit applies from the next step. The ID formats (`REQ-<ACRONYM>-NNN`, `AC-<ACRONYM>-NNN.N`, `ADR-NNN`) and the wireframe sandbox limits are fixed by the app's tools and can't be changed by rules.
+A project folder can replace any of them with a file of the same name in `.specslate/rules/`, for example `<folder>/.specslate/rules/requirements.md`. Rules are read again at every agent step, so an edit applies from the next step. The ID formats (`REQ-<ACRONYM>-NNN`, `AC-<ACRONYM>-NNN.N`, `ADR-NNN`) and the wireframe sandbox limits are fixed by the app's tools and can't be changed by rules.
 
 ## Publishing a specification
 
@@ -78,7 +78,7 @@ specs/meal-planner/
   requirements/<key>.md
   architecture/<key>.md      links to the requirements it supports
   wireframes/<key>.html      opens in a browser
-  .autospec.json             worksheet, snapshot identity and Git blob IDs
+  .specslate.json             worksheet, snapshot identity and Git blob IDs
 ```
 
 Publishing replaces generated files and removes obsolete ones. Unrelated files stay in place. Conflicting edits or another worksheet’s manifest stop the operation. Git retains prior publications. The README identifies the intended snapshot and shows implementation as unverified. The dialog also shows the latest design and locally recorded ticket IDs for the published snapshot. Open **Builds** for ticket progress.
@@ -89,34 +89,34 @@ If there is no local Git branch, **Export files without Git** still writes a sta
 
 Choose **Prepare build** on a completed snapshot. You can use an earlier snapshot by unravelling its group. No manual export is required.
 
-1. Open the root of a Git repository with a commit and a [local Autobuild 2.x board](https://www.autobuild.run/docs/getting-started/). Initialize the board with `ab init` in that repository if needed. Make the trusted `ab` executable available on the Autospec server's PATH, or point `AUTOSPEC_AB` at its absolute path, such as the project's `node_modules/.bin/ab`. Autospec never starts the Autobuild supervisor.
+1. Open the root of a Git repository with a commit and a [local Autobuild 2.x board](https://www.autobuild.run/docs/getting-started/). Initialize the board with `ab init` in that repository if needed. Make the trusted `ab` executable available on the Specslate server's PATH, or point `SPECSLATE_AB` at its absolute path, such as the project's `node_modules/.bin/ab`. Specslate never starts the Autobuild supervisor.
 2. Choose a local Git branch and click **Review changes**. This uses a separate Claude session. It reads the selected commit, criteria, active architecture decisions, wireframe context, linked documents, decisions from the snapshot's ancestry and board tickets on that target. Uncommitted changes and raw chat are excluded. Review relies on code inspection. It does not run the project's tests.
 3. Check coverage, open questions and proposed ticket bodies. Existing work can be preserved or linked to a ticket. For an earlier ticket with changed scope, inspect the proposed revision or resolve the flagged conflict in Autobuild. Removed requirements are flagged for discussion. To specify a removal, describe the expected new behavior in a follow-up round.
-4. Select the changes to apply. The submit button shows which operations will run. Autospec publishes the snapshot locally before writing tickets. Selecting a dependent also selects its proposed prerequisites. New tickets start in triage. Only local ticket sources are supported.
+4. Select the changes to apply. The submit button shows which operations will run. Specslate publishes the snapshot locally before writing tickets. Selecting a dependent also selects its proposed prerequisites. New tickets start in triage. Only local ticket sources are supported.
 
-Each ticket includes the relevant paths under `specs/<feature>/` and the full specification commit. Retrieve an earlier file with `git show <commit>:specs/<feature>/README.md`. The original code review commit is recorded separately. No raw chat or unrelated edits enter the publication commit. Autospec never pushes. A branch checked out in another worktree must be released there first.
+Each ticket includes the relevant paths under `specs/<feature>/` and the full specification commit. Retrieve an earlier file with `git show <commit>:specs/<feature>/README.md`. The original code review commit is recorded separately. No raw chat or unrelated edits enter the publication commit. Specslate never pushes. A branch checked out in another worktree must be released there first.
 
 Preparing a review alone leaves Git untouched. Reusing a snapshot with identical files needs no extra commit. If filing fails after the commit, the snapshot stays on the branch and you can retry. Reviews prepared before commit pinning need a refresh before filing more tickets. Existing tickets stay unchanged.
 
-Reopen the same snapshot and Git target to see the saved review and filed IDs. If filing was interrupted, select the remaining tickets again. Autospec checks the ticket references before retrying. If the commit or board changed, refresh the review. Reviews and receipts are local to this checkout in `.autospec/autospec.db` and are separate from worksheet exports. Deleting a worksheet leaves the local reviews and board tickets intact.
+Reopen the same snapshot and Git target to see the saved review and filed IDs. If filing was interrupted, select the remaining tickets again. Specslate checks the ticket references before retrying. If the commit or board changed, refresh the review. Reviews and receipts are local to this checkout in `.specslate/specslate.db` and are separate from worksheet exports. Deleting a worksheet leaves the local reviews and board tickets intact.
 
 ### Revising filed tickets
 
 To check filed tickets, use **Prepare build → Review changes**. Even on the same snapshot, a review can propose corrections for conflicting instructions, incorrect publication references or missing wireframe links. Use **Refresh review** if the snapshot already has a review. Expand **Compare title and body** on a proposed revision to inspect additions and deletions. Select the revisions and any new tickets you want, then check the counts before submitting. An updated ticket keeps its ID, target, status, labels, priority, assignees and blockers. Its references point to the newly published spec commit.
 
-Only unstarted **triage** or **icebox** tickets matching an earlier local filing on the same design lineage and Git target are eligible. A changed ticket body or title, ambiguous ownership, a build attempt or removal of all its work calls for manual review. Make dependency changes in Autobuild. Autospec never closes a ticket automatically.
+Only unstarted **triage** or **icebox** tickets matching an earlier local filing on the same design lineage and Git target are eligible. A changed ticket body or title, ambiguous ownership, a build attempt or removal of all its work calls for manual review. Make dependency changes in Autobuild. Specslate never closes a ticket automatically.
 
 Avoid editing or starting the selected tickets during submission. The CLI updates tickets one at a time and has no conditional write. After interruption, reopen the saved review and retry before preparing another review.
 
 ### Architecture changes
 
-A replacement ADR records the previous document key and ADR ID and explains why that choice no longer fits. Each link needs its own reason. Autospec derives the previous record's superseded status for that snapshot. Older worksheets with explanations in prose still open. Only structured links automatically retire a decision from build reviews.
+A replacement ADR records the previous document key and ADR ID and explains why that choice no longer fits. Each link needs its own reason. Specslate derives the previous record's superseded status for that snapshot. Older worksheets with explanations in prose still open. Only structured links automatically retire a decision from build reviews.
 
 For design details and the follow-up workflow, see [Autobuild integration](docs/autobuild.md).
 
 ## Tracking builds
 
-Open **Builds** in the worksheet header or **Track snapshot** from Prepare build. Choose the design snapshot and local Git target. The tracker reads Autospec’s local filing records for that snapshot and its ancestors, including archived reviews. It checks the local board and Git every 15 seconds while open and updates the worksheet’s active count every minute while visible. Refresh checks immediately. Tracking never runs agents, verification or merges.
+Open **Builds** in the worksheet header or **Track snapshot** from Prepare build. Choose the design snapshot and local Git target. The tracker reads Specslate’s local filing records for that snapshot and its ancestors, including archived reviews. It checks the local board and Git every 15 seconds while open and updates the worksheet’s active count every minute while visible. Refresh checks immediately. Tracking never runs agents, verification or merges.
 
 Expand a ticket’s filed scope or verification receipt for details. Filter **Implementation evidence** by state to find work that needs attention.
 
@@ -131,7 +131,7 @@ Build checks alone cannot verify individual acceptance criteria. Prepare build u
 
 1. In **Builds**, expand **Build discussion** under a build attempt. Tickets still in triage have no build conversation yet.
 2. Choose **Propose spec update** on a message. A threaded reply includes the original question when available. Edit the decision and its rationale, removing secrets and irrelevant details.
-3. Choose **Start proposal round** to send the reviewed text to Claude and save it in the worksheet. Autospec opens a separate design branch from the snapshot used by the build, even if the design has advanced. Opening the same message again takes you back to its proposal.
+3. Choose **Start proposal round** to send the reviewed text to Claude and save it in the worksheet. Specslate opens a separate design branch from the snapshot used by the build, even if the design has advanced. Opening the same message again takes you back to its proposal.
 4. Answer any questions and review the document and wireframe changes. To accept, switch to the destination design branch and choose **Merge…**. To leave the design unchanged, leave the proposal unmerged.
 
 The round links back to its source build and message. Publishing and ticket filing remain separate actions. Answer the builder and reconcile any outstanding work in Autobuild.
@@ -167,11 +167,21 @@ Every document and wireframe can show what changed since the snapshot before it.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `AUTOSPEC_AB` | `ab` | Path to a trusted Autobuild 2.x CLI for local ticket handoffs |
-| `AUTOSPEC_MODEL` | `claude-opus-5-5` | Agent model |
-| `AUTOSPEC_EFFORT` | `medium` | Agent effort |
+| `SPECSLATE_AB` | `ab` | Path to a trusted Autobuild 2.x CLI for local ticket handoffs |
+| `SPECSLATE_MODEL` | `claude-opus-5-5` | Agent model |
+| `SPECSLATE_EFFORT` | `medium` | Agent effort |
 | `PORT` | `8795` | |
 
 `npm test` runs the tests and `npm run typecheck` checks types. `npm run build` then `npm start` serves the built page instead of Vite's dev server.
 
-Set `AUTOSPEC_TEST_AB` to an absolute path to an Autobuild 2.x CLI to include the optional integration test in `npm test`. It uses a temporary repository and local board.
+Set `SPECSLATE_TEST_AB` to an absolute path to an Autobuild 2.x CLI to include the optional integration test in `npm test`. It uses a temporary repository and local board.
+
+## Upgrading from Autospec
+
+Stop the old server and back up the entire project, including hidden files. If both old and new storage directories exist, keep them separate until you have checked which data each contains.
+
+1. Rename `.autospec/` to `.specslate/`. Inside it, rename `autospec.db` and any accompanying `autospec.db-*` files to use the `specslate.db` prefix.
+2. Rename any `autospec.toml` in the project root or storage directory to `specslate.toml`. Update the private configuration entry in `.specslate/.gitignore` to `/specslate.toml` before staging files.
+3. Change environment variable prefixes from `AUTOSPEC_` to `SPECSLATE_`. Run `specslate up` and verify your worksheets.
+
+Browser preferences reset. Existing export manifests and Autobuild ticket markers use the old name. Export to a fresh directory and check existing tickets before filing to avoid duplicates.

@@ -67,7 +67,7 @@ export function openDatabase(path: string) {
   if (path !== ":memory:") chmodSync(path, 0o600);
   db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000");
   const version = Number(db.prepare("PRAGMA user_version").get()!.user_version);
-  if (version > migrations.length) throw new Error("Database from a newer Autospec. Upgrade the CLI.");
+  if (version > migrations.length) throw new Error("Database from a newer Specslate. Upgrade the CLI.");
   if (version && version < migrations.length) backup(db, dirname(path));
   for (let i = version; i < migrations.length; i++) {
     transaction(db, () => db.exec(migrations[i] + `; PRAGMA user_version=${i + 1}`));

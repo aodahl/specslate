@@ -40,7 +40,7 @@ function proposal() {
 }
 
 async function repo(t: TestContext) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "autospec-review-")));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "specslate-review-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { ws, snapshot } = fixture();
   const folder = ws.folder = join(root, "project");
@@ -51,8 +51,8 @@ async function repo(t: TestContext) {
   git("config", "user.email", "test@example.org");
   await writeFile(join(folder, "list.ts"), "original code");
   await writeFile(join(folder, ".env"), "original secret");
-  await mkdir(join(folder, ".autospec", "worksheets"), { recursive: true });
-  await writeFile(join(folder, ".autospec", "worksheets", "private.json"), "original chat");
+  await mkdir(join(folder, ".specslate", "worksheets"), { recursive: true });
+  await writeFile(join(folder, ".specslate", "worksheets", "private.json"), "original chat");
   await symlink(".env", join(folder, "link"));
   git("add", ".");
   git("commit", "-qm", "base");
@@ -279,7 +279,7 @@ test("external ticket sources are refused before invoking any adapter", async (t
   await assert.rejects(new LocalBoard(folder, "absent-ab").read(), /Only local/);
 });
 
-const ab = process.env.AUTOSPEC_TEST_AB;
+const ab = process.env.SPECSLATE_TEST_AB;
 test("Autobuild 2.x creates only triage tickets with exact bodies and native blockers", { skip: !ab }, async (t) => {
   const { folder, ws, snapshot, reviews } = await repo(t);
   execFileSync(ab!, ["init", "--no-agent", "--json"], { cwd: folder, env: { ...process.env, AB_REPO_ROOT: folder } });
@@ -402,7 +402,7 @@ test("publishing a new design updates one folder while tickets retain the origin
   const filed = await builds.submit(ws, snapshot, "main", first.id, ["A"]);
   const sha = filed.publication!.commit!;
   const ticket = board.tickets[0]!;
-  assert.ok(ticket.body.includes(`Autospec-Spec-Commit: ${sha}`));
+  assert.ok(ticket.body.includes(`Specslate-Spec-Commit: ${sha}`));
   assert.ok(ticket.body.includes(`git show ${sha}:<path>`));
   assert.ok(ticket.body.includes("specs/t/wireframes/list.html"));
   assert.deepEqual((await builds.status(ws, snapshot, "main")).filed, [ticket.id]);
@@ -420,7 +420,7 @@ test("publishing a new design updates one folder while tickets retain the origin
   assert.equal(git("show", "HEAD:specs/t/notes.md").toString(), "local notes");
   assert.doesNotMatch(git("ls-tree", "-r", "--name-only", "HEAD").toString(), /snapshots\/|list.html/);
   assert.equal(git("show", `${sha}:specs/t/wireframes/list.html`).toString(), snapshot.wireframes[0]!.html);
-  assert.equal(JSON.parse(git("show", "HEAD:specs/t/.autospec.json").toString()).snapshotId, other.id);
+  assert.equal(JSON.parse(git("show", "HEAD:specs/t/.specslate.json").toString()).snapshotId, other.id);
   assert.equal((await builds.status(ws, snapshot, "main")).snapshot?.number, 2);
 });
 
@@ -433,7 +433,7 @@ test("adopt an unchanged manual export and protect edited files and other worksh
   const status = await builds.status(ws, snapshot, "main");
   assert.equal(status.snapshot?.legacy, true);
   const head = await builds.publish(ws, snapshot, "main", status.commit);
-  await assert.rejects(readFile(join(folder, ws.exportDir, ".autospec-export.json")), /ENOENT/);
+  await assert.rejects(readFile(join(folder, ws.exportDir, ".specslate-export.json")), /ENOENT/);
   await assert.rejects(builds.publish({ ...ws, id: "someone-else" }, snapshot, "main", head), /Refusing to overwrite/);
   await writeFile(join(folder, "specs/t/README.md"), "my edit");
   const next = { ...snapshot, id: "next", number: 2 };
@@ -660,7 +660,7 @@ test("review detects prior publication warnings and bad references without chang
   const legacy = structuredClone(board.tickets);
   const ticket = legacy[0]!;
   ticket.body = "The spec files at the pinned commit still describe snapshot 1.\n" +
-    ticket.body.replace("Autospec-Spec-Commit:", "Incorrect pin:").replace("specification for snapshot 1.", "specification for snapshot 7.");
+    ticket.body.replace("Specslate-Spec-Commit:", "Incorrect pin:").replace("specification for snapshot 1.", "specification for snapshot 7.");
   const inspect = () => scope(ws, snapshot, "main", progress.commit, legacy, progress);
   const candidate = inspect().candidates.get("T-1")!;
   assert.deepEqual(candidate.changed, []);
@@ -741,7 +741,7 @@ test("real CLI revises held tickets in place and preserves blockers, metadata an
   assert.deepEqual(live.labels, ["test"]);
   assert.deepEqual(live.blocked_by, ["T-1"]);
   assert.equal(live.body, revised.tickets[0]!.body);
-  assert.ok(live.body.includes("Autospec-Spec-Commit: " + git("rev-parse", "HEAD").toString().trim()));
+  assert.ok(live.body.includes("Specslate-Spec-Commit: " + git("rev-parse", "HEAD").toString().trim()));
   assert.ok(live.body.includes("The linked files are the specification for snapshot 2."));
   assert.ok(live.body.includes("code review base " + review.commit));
   assert.ok(live.body.includes("New ordering."));

@@ -242,7 +242,7 @@ export interface Worksheet {
   title: string;
   /**
    * The folder on the user's machine the worksheet belongs to, as an absolute
-   * real path. The agent may read it, its .autospec/rules override the
+   * real path. The agent may read it, its .specslate/rules override the
    * built-in writing rules, and snapshots export into it.
    */
   folder: string;
@@ -278,7 +278,7 @@ export interface Branch {
   /** The agent's Claude Agent SDK session for this branch, resumed for each step of the conversation. */
   sessionId?: string;
   /**
-   * The machine and autospec install the session lives on. Sessions are
+   * The machine and specslate install the session lives on. Sessions are
    * local, so a worksheet opened anywhere else starts a new one.
    */
   sessionHost?: string;

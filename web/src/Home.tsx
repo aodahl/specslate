@@ -68,7 +68,7 @@ export function Home() {
   return (
     <div className="home">
       <header className="home-header">
-        <div className="row"><h1 className="grow">Autospec</h1><ThemeSelector /></div>
+        <div className="row"><h1 className="grow">Specslate</h1><ThemeSelector /></div>
       </header>
 
       <section>
