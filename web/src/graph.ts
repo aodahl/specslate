@@ -255,6 +255,7 @@ export function buildGraph(ws: Worksheet, running: boolean, unravelled: Readonly
       roundEntry.set(round.id, promptId);
       if (round.mergeSnapshotId) merges.push({ round, from: round.mergeSnapshotId });
       x += PROMPT_W + GAP_X;
+      if (round.manual) return [promptId];
       const discId = nodeIds.discussion(round.id);
       place({ id: discId, type: "discussion", position: { x, y: top + 40 }, data: { round }, width: DISC_W }, DISC_W, DISC_H);
       chain(discId, undefined, working && !round.draft?.requirements.length);

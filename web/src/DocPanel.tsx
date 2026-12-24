@@ -1,5 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { relatedName, type ArchitectureDoc, type FeatureSummary, type RelatedDoc, type RequirementsDoc, type Term, type Worksheet } from "../../shared/model.ts";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Editable, EditingContext, type FieldSession } from "./InlineEdit.tsx";
+import { api } from "./api.ts";
+import { applyEdits, textFields } from "../../shared/manual.ts";
+import { branchRound, isOpen, type Branch, relatedName, type ArchitectureDoc, type FeatureSummary, type RelatedDoc, type RequirementsDoc, type Term, type Worksheet } from "../../shared/model.ts";
 import { replacements, supersessions } from "../../shared/adr.ts";
 import { architectureMarkdown, requirementsMarkdown } from "../../shared/markdown.ts";
 import { architectureChanges, linksSentence, pair, requirementsChanges, type DocChange } from "../../shared/docDiff.ts";
@@ -9,6 +12,7 @@ import { baseSnapshot } from "./changes.ts";
 export interface OpenDoc {
   roundId: string;
   key: string;
+  expanded?: boolean;
 }
 
 /** Whether the document shows its changes: then every text is compared with its version in the snapshot before. */
@@ -26,24 +30,44 @@ export function DocPanel({
   open,
   showChanges,
   onShowChanges,
+  onExpand,
   onClose,
+  branch,
+  onBranch,
+  pending,
+  onPending,
 }: {
   worksheet: Worksheet;
   features: FeatureSummary[];
   open: OpenDoc;
   showChanges: boolean;
   onShowChanges: (show: boolean) => void;
+  onExpand: (expanded: boolean) => void;
   onClose: () => void;
+  branch?: Branch;
+  onBranch: () => void;
+  pending: boolean;
+  onPending: (saving: boolean) => void;
 }) {
   const round = worksheet.rounds.find((r) => r.id === open.roundId);
   const snapshot = worksheet.snapshots.find((s) => s.id === round?.snapshotId);
-  const source = snapshot ?? round?.draft;
+  const [original, setOriginal] = useState(false);
+  const switchField = useRef<((field: string) => void) | null>(null);
+  const [session, setSession] = useState<FieldSession>();
+  const [revertError, setRevertError] = useState("");
+  // Freeze the surrounding comparison while typing. In particular, a term
+  // rename must not remount the input when its new name arrives over SSE.
+  const draft = (session?.branch ?? branch)?.workingDraft;
+  const working = snapshot && draft && !original ? applyEdits(snapshot, draft.edits).contents : undefined;
+  const source = working ?? snapshot ?? round?.draft;
   const req = source?.requirements.find((d) => d.key === open.key);
   const arch = source?.architecture.find((a) => a.key === open.key);
-  const base = baseSnapshot(worksheet, open.roundId);
+  const base = working ? snapshot : baseSnapshot(worksheet, open.roundId);
   const wasReq = base?.requirements.find((d) => d.key === open.key);
   const wasArch = base?.architecture.find((a) => a.key === open.key);
   const [copied, setCopied] = useState(false);
+  const expanded = open.expanded ?? false;
+  const panel = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
 
   const titles = new Map([...(source?.requirements ?? []), ...(source?.architecture ?? [])].map((d) => [d.key, d.title]));
@@ -56,8 +80,40 @@ export function DocPanel({
     body.current?.scrollTo(0, 0);
   }, [open.roundId, open.key]);
 
+  // Keep the same document mounted so open sections survive a layout change.
+  const available = !!(req || arch);
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    if (!dialog) return;
+    if (expanded) dialog.showModal();
+    else dialog.show();
+    return () => dialog.close();
+  }, [expanded, available]);
+
   if (!req && !arch) return null;
   const doc = (req ?? arch)!;
+  const originalDoc = snapshot && [...snapshot.requirements, ...snapshot.architecture].find(d => d.key === doc.key);
+  const editing = snapshot && originalDoc && branch && !original && (session || !isOpen(branchRound(worksheet, branch.id))) ? {
+    ws: worksheet, snapshot, docKey: doc.key, session,
+    fields: new Map(textFields(originalDoc).map(f => [f.id, f])),
+    switchField,
+    start: (field: string) => {
+      if (switchField.current) switchField.current(field);
+      else if (!pending) setSession({ branch, field });
+    },
+    finish: setSession,
+    pending: onPending,
+  } : null;
+  async function revertDocument() {
+    if (!draft || !branch || !confirm("Revert all edits to this document?")) return;
+    setRevertError("");
+    onPending(true);
+    try {
+      await api.draft(worksheet, { action: "save", branchId: branch.id, baseSnapshotId: draft.baseSnapshotId,
+        revision: draft.revision, edits: draft.edits.filter(e => e.key !== doc.key) });
+    } catch (e) { setRevertError((e as Error).message); }
+    finally { onPending(false); }
+  }
   const named = (r: RelatedDoc) => relatedName(r, features);
   const markdown = req ? requirementsMarkdown(req, named) : architectureMarkdown(arch!, title, named, source?.architecture);
   const isNew = !!base && !wasReq && !wasArch;
@@ -73,14 +129,36 @@ export function DocPanel({
   };
 
   return (
-    <div className="doc-panel" role="dialog" aria-label={doc.title}>
+    <dialog
+      ref={panel}
+      className="doc-panel"
+      aria-label={doc.title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!pending) onClose();
+      }}
+      onClick={(event) => {
+        if (pending || !expanded || event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+      }}
+    >
       <div className="doc-panel-head">
         <span className={`kind ${req ? "kind-req" : "kind-arch"}`}>{req ? "Requirements" : "Architecture"}</span>
-        <span className="muted">{snapshot ? `Snapshot ${snapshot.number}` : "Draft"}</span>
+        <span className="muted">{working ? "Draft · " + branch!.name : snapshot ? `Snapshot ${snapshot.number}` : "Draft"}</span>
         <span className="grow" />
+        <button className="secondary small" onClick={() => onExpand(!expanded)}>
+          {expanded ? "Side panel" : "Expand"}
+        </button>
+        {snapshot && !branch && <button className="small" onClick={onBranch}>Branch &amp; edit</button>}
+        {draft && !session && <button className="secondary small" disabled={pending} onClick={() => setOriginal(!original)}>{original ? "View draft" : "View snapshot"}</button>}
+        {working && !session && draft?.edits.some(e => e.key === doc.key) &&
+          <button className="secondary small" disabled={pending} onClick={revertDocument}>Revert document</button>}
         {changes.length > 0 && (
           <button
             className={`small ${showChanges ? "" : "secondary"}`}
+            disabled={!!session}
             aria-pressed={showChanges}
             onClick={() => onShowChanges(!showChanges)}
             title={`${showChanges ? "Hide" : "Show"} what changed since snapshot ${base!.number}`}
@@ -90,6 +168,7 @@ export function DocPanel({
         )}
         <button
           className="secondary small"
+          disabled={!!session}
           onClick={() => {
             void navigator.clipboard.writeText(`# ${doc.title}\n\n${markdown}`);
             setCopied(true);
@@ -98,20 +177,23 @@ export function DocPanel({
         >
           {copied ? "Copied" : "Copy Markdown"}
         </button>
-        <button className="secondary small" onClick={onClose} aria-label="Close">
+        <button className="secondary small" disabled={pending} onClick={onClose} aria-label="Close">
           ✕
         </button>
       </div>
       <div className="doc-panel-body" ref={body}>
+        {revertError && <p className="error" role="alert">{revertError}</p>}
         {base && !isNew && changes.length === 0 && <p className="sg-note muted">No changes since snapshot {base.number}.</p>}
         {isNew && <p className="sg-note sg-note-new">New in this {snapshot ? "snapshot" : "draft"}: there is nothing earlier to compare it with.</p>}
         {show && <ChangeList changes={changes} since={base!.number} onJump={jump} />}
-        <Showing.Provider value={show}>
-          {req ? <RequirementsView doc={req} was={wasReq} /> : <ArchitectureView replaced={replacements(source!.architecture)} doc={arch!} was={wasArch} title={title} />}
-        </Showing.Provider>
+        <EditingContext.Provider value={editing}>
+          <Showing.Provider value={show}>
+            {req ? <RequirementsView doc={req} was={wasReq} /> : <ArchitectureView replaced={replacements(source!.architecture)} doc={arch!} was={wasArch} title={title} />}
+          </Showing.Provider>
+        </EditingContext.Provider>
         <Related list={doc.related} name={named} />
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -206,11 +288,12 @@ function Terms({ terms, was, hasBase }: { terms: Term[]; was?: Term[]; hasBase: 
       <dl className="terms">
         {items.map((p) => {
           const t = (p.after ?? p.before)!;
+          const i = terms.indexOf(t);
           const state = stateOf(show, p.before, p.after, hasBase);
           return (
             <Block key={p.id} state={state} anchor={`term:${p.id}`}>
-              <dt>{t.term}</dt>
-              <dd>{state === "changed" ? <T was={p.before!.definition} now={p.after!.definition} /> : t.definition}</dd>
+              <dt><Editable id={`term.${i}`}>{t.term}</Editable></dt>
+              <dd><Editable id={`definition.${i}`}>{state === "changed" ? <T was={p.before!.definition} now={p.after!.definition} /> : t.definition}</Editable></dd>
             </Block>
           );
         })}
@@ -221,19 +304,10 @@ function Terms({ terms, was, hasBase }: { terms: Term[]; was?: Term[]; hasBase: 
 
 function Paragraphs({ was, now, anchor }: { was?: string; now: string; anchor: string }) {
   const show = useContext(Showing);
-  if (show && was !== undefined && was !== now) {
-    return (
-      <p className="pre-line sg-block sg-block-changed">
-        <T was={was} now={now} anchor={anchor} />
-      </p>
-    );
-  }
   return (
-    <div data-anchor={anchor}>
-      {now.split(/\n\n+/).map((p, i) => (
-        <p key={i}>{p}</p>
-      ))}
-    </div>
+    <p className={show && was !== undefined && was !== now ? "pre-line sg-block sg-block-changed" : "pre-line"}>
+      <Editable id="overview"><T was={was} now={now} anchor={anchor} /></Editable>
+    </p>
   );
 }
 
@@ -244,7 +318,7 @@ function RequirementsView({ doc, was }: { doc: RequirementsDoc; was?: Requiremen
   return (
     <article>
       <h2>
-        <T was={was?.title} now={doc.title} anchor="title" />
+        <Editable id="title"><T was={was?.title} now={doc.title} anchor="title" /></Editable>
       </h2>
       <h3>Overview</h3>
       <Paragraphs was={was?.overview} now={doc.overview} anchor="overview" />
@@ -252,16 +326,17 @@ function RequirementsView({ doc, was }: { doc: RequirementsDoc; was?: Requiremen
       <h3>Requirements</h3>
       {reqs.map((p) => {
         const r = (p.after ?? p.before)!;
+        const i = doc.requirements.indexOf(r);
         const state = stateOf(show, p.before, p.after, hasBase);
         const both = state === "changed";
         const criteria = both ? pair(p.before!.criteria, p.after!.criteria, (c) => c.id) : r.criteria.map((c) => ({ id: c.id, after: c, before: undefined }));
         return (
           <Block as="details" key={p.id} className="req" state={state} anchor={`req:${p.id}`} open={doc.requirements.length <= 3 || !!state}>
             <summary>
-              <b>{r.id}</b>: {both ? <T was={p.before!.name} now={p.after!.name} anchor={`req:${p.id}:name`} /> : r.name}
+              <b>{r.id}</b>: <Editable id={`name.${i}`}>{both ? <T was={p.before!.name} now={p.after!.name} anchor={`req:${p.id}:name`} /> : r.name}</Editable>
             </summary>
             <p>
-              <b>User Story:</b> {both ? <T was={p.before!.userStory} now={p.after!.userStory} anchor={`req:${p.id}:story`} /> : r.userStory}
+              <b>User Story:</b> <Editable id={`story.${i}`}>{both ? <T was={p.before!.userStory} now={p.after!.userStory} anchor={`req:${p.id}:story`} /> : r.userStory}</Editable>
             </p>
             <ul className="criteria">
               {criteria.map((c) => {
@@ -269,7 +344,7 @@ function RequirementsView({ doc, was }: { doc: RequirementsDoc; was?: Requiremen
                 const cs = both ? stateOf(show, c.before, c.after, true) : undefined;
                 return (
                   <Block as="li" key={c.id} state={cs} anchor={`ac:${c.id}`}>
-                    <b>{c.id}:</b> {cs === "changed" ? <T was={c.before!.text} now={c.after!.text} /> : crit.text}
+                    <b>{c.id}:</b> <Editable id={`criterion.${i}.${r.criteria.indexOf(crit)}`}>{cs === "changed" ? <T was={c.before!.text} now={c.after!.text} /> : crit.text}</Editable>
                   </Block>
                 );
               })}
@@ -284,17 +359,18 @@ function RequirementsView({ doc, was }: { doc: RequirementsDoc; was?: Requiremen
 function ArchitectureView({ doc, was, title, replaced }: { replaced: Map<string, string>; doc: ArchitectureDoc; was?: ArchitectureDoc; title: (key: string) => string }) {
   const show = useContext(Showing);
   const hasBase = !!was;
+  const editing = useContext(EditingContext);
   const adrs = show && was ? pair(was.adrs, doc.adrs, (a) => a.id) : doc.adrs.map((a) => ({ id: a.id, after: a, before: undefined }));
   const links = linksSentence(doc, title);
   const wasLinks = was && linksSentence(was, title);
   return (
     <article>
       <h2>
-        <T was={was?.title} now={doc.title} anchor="title" />
+        <Editable id="title"><T was={was?.title} now={doc.title} anchor="title" /></Editable>
       </h2>
       <h3>Capability Summary</h3>
       <p>
-        <T was={was?.capabilitySummary} now={doc.capabilitySummary} anchor="summary" />
+        <Editable id="summary"><T was={was?.capabilitySummary} now={doc.capabilitySummary} anchor="summary" /></Editable>
       </p>
       {(links || (show && wasLinks)) && (
         <p className="muted">
@@ -305,28 +381,38 @@ function ArchitectureView({ doc, was, title, replaced }: { replaced: Map<string,
       <h3>Architecture Decision Records</h3>
       {adrs.map((p) => {
         const a = (p.after ?? p.before)!;
+        const i = doc.adrs.indexOf(a);
         const state = stateOf(show, p.before, p.after, hasBase);
         const both = state === "changed";
         const successor = replaced.get(`${doc.key}/${a.id}`);
         const field = (name: "decision" | "context" | "consequences", label: string) => {
-          const now = p.after?.[name] ?? "";
+          const now = a[name] ?? "";
           const before = both ? (p.before![name] ?? "") : undefined;
-          if (!now && !(both && before)) return null;
+          if (!now && !(both && before) && !(editing && p.after)) return null;
           return (
             <p>
-              <b>{label}:</b> {both ? <T was={before} now={now} anchor={`adr:${p.id}:${name}`} /> : (a[name] ?? "")}
+              <b>{label}:</b> <Editable id={`${name}.${i}`}>
+                {now || before ? <T was={before} now={now} anchor={`adr:${p.id}:${name}`} /> : <span className="muted">Add {label.toLowerCase()}</span>}
+              </Editable>
             </p>
           );
         };
         return (
           <Block as="details" key={p.id} className="req" state={state} anchor={`adr:${p.id}`} open={doc.adrs.length <= 3 || !!state}>
             <summary>
-              <b>{a.id}</b>: {both ? <T was={p.before!.title} now={p.after!.title} anchor={`adr:${p.id}:title`} /> : a.title}
+              <b>{a.id}</b>: <Editable id={`title.${i}`}>{both ? <T was={p.before!.title} now={p.after!.title} anchor={`adr:${p.id}:title`} /> : a.title}</Editable>
               {successor && <span className="muted"> · Superseded by {successor}</span>}
             </summary>
             {(supersessions(a) || (both && supersessions(p.before))) && (
-              <p style={{ whiteSpace: "pre-line" }}><b>Supersedes </b>
-                {both ? <T was={supersessions(p.before)} now={supersessions(a)} anchor={`adr:${p.id}:supersedes`} /> : supersessions(a)}
+              <p className="pre-line" data-anchor={`adr:${p.id}:supersedes`}><b>Supersedes </b>
+                {both && p.before!.supersedes?.filter(old => !a.supersedes?.some(s => s.documentKey === old.documentKey && s.adrId === old.adrId))
+                  .map(old => <del className="sg-del" key={old.documentKey + old.adrId}>{old.documentKey}/{old.adrId} — {old.reason}<br /></del>)}
+                {a.supersedes?.map((s, j) => {
+                  const old = p.before?.supersedes?.find(x => x.documentKey === s.documentKey && x.adrId === s.adrId);
+                  return <span key={j}>{j > 0 && <br />}{s.documentKey}/{s.adrId} — <Editable id={`reason.${i}.${j}`}>
+                    <T was={both ? old?.reason ?? "" : undefined} now={s.reason} />
+                  </Editable></span>;
+                })}
               </p>
             )}
             {field("decision", "Decision")}

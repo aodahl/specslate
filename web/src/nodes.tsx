@@ -54,15 +54,16 @@ function Flow({ inbound = true, outbound = true }: { inbound?: boolean; outbound
 
 export function PromptCard({ data }: NodeProps<PromptNode>) {
   const { round } = data;
+  const { worksheet } = useActions();
   // Hover expands it with a mouse; a tap toggles it on a touch screen.
   const [expanded, setExpanded] = useState(false);
   return (
     <div className={`node prompt-node${expanded ? " expanded" : ""}`} onClick={() => setExpanded((v) => !v)}>
       <Flow />
       <div className="node-kicker">
-        Round {round.number} · {round.mergeSnapshotId ? "Merge" : round.baseSnapshotId ? "Follow-up" : "Prompt"}
+        Round {round.number} · {round.manual ? "Manual edits" : round.mergeSnapshotId ? "Merge" : round.baseSnapshotId ? "Follow-up" : "Prompt"}
       </div>
-      <p className="prompt-text">{round.prompt}</p>
+      <p className="prompt-text">{round.manual ? worksheet.snapshots.find(s => s.id === round.snapshotId)?.summary : round.prompt}</p>
       <div className="node-foot muted">{new Date(round.createdAt).toLocaleString()}</div>
     </div>
   );
@@ -143,11 +144,12 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
       </div>
     );
   }
+  const hasDraft = branch.workingDraft?.baseSnapshotId === snapshot.id;
   const reqs = snapshot.requirements.reduce((n, d) => n + d.requirements.length, 0);
   const adrs = snapshot.architecture.reduce((n, a) => n + a.adrs.length, 0);
   const hasBefore = snapshot.parents.length > 0;
   return (
-    <div className={`frame${isHead ? " frame-latest" : ""}`}>
+    <div className={`frame${isHead ? " frame-latest" : ""}${hasDraft ? " frame-draft" : ""}`}>
       <Flow />
       <Handle type="source" position={Position.Bottom} id="below" />
       <Handle type="source" position={Position.Top} id="loop-out" style={{ left: "42%" }} />
@@ -177,7 +179,7 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
           )}
         </div>
         <div className="frame-summary" title={snapshot.summary}>
-          {snapshot.summary}
+          {hasDraft && <strong className="draft-label">Draft on {branch.name} · </strong>}{snapshot.summary}
         </div>
         <div className="muted frame-stats">
           {snapshot.requirements.length} requirements doc{snapshot.requirements.length === 1 ? "" : "s"} · {reqs} user {reqs === 1 ? "story" : "stories"} · {snapshot.architecture.length} architecture doc{snapshot.architecture.length === 1 ? "" : "s"} · {adrs} ADR{adrs === 1 ? "" : "s"}
@@ -286,7 +288,7 @@ export function BranchCard({ data }: NodeProps<BranchNode>) {
         {forkedFrom ? `From snapshot ${forkedFrom.number}${forkedFromBranch ? ` of ${forkedFromBranch.name}` : ""}` : "Main branch"}
         {head && head.id !== forkedFrom?.id ? ` · head: snapshot ${head.number}` : ""}
       </div>
-      {mergedInto && <div className="chip chip-merged">Merged into {mergedInto.name}</div>}
+      {branch.workingDraft ? <div className="chip draft-label">Draft</div> : mergedInto && <div className="chip chip-merged">Merged into {mergedInto.name}</div>}
       {selected && <div className="chip chip-latest">In the chat</div>}
     </div>
   );
@@ -321,7 +323,9 @@ export function LoopEdge({ sourceX, sourceY, targetX, targetY, data }: EdgeProps
 }
 
 export function DocCard({ data }: NodeProps<DocNode>) {
-  const { openDoc } = useActions();
+  const { openDoc, worksheet } = useActions();
+  const snap = worksheet.snapshots.find(s => s.roundId === data.roundId);
+  const edited = snap && worksheet.branches.some(b => b.workingDraft?.baseSnapshotId === snap.id && b.workingDraft.edits.some(e => e.key === data.doc.key));
   const isReq = data.kind === "requirements";
   const stats = isReq
     ? `${data.doc.requirements.length} user stories · ${data.doc.requirements.reduce((n, r) => n + r.criteria.length, 0)} acceptance criteria`
@@ -332,7 +336,7 @@ export function DocCard({ data }: NodeProps<DocNode>) {
       {isReq ? <Handle type="target" position={Position.Right} id="supported" /> : <Handle type="source" position={Position.Left} id="supports" />}
       <div className="doc-top">
         <span className={`kind ${isReq ? "kind-req" : "kind-arch"}`}>{isReq ? `Requirements · ${data.doc.acronym}` : "Architecture"}</span>
-        {data.change && data.change !== ChangeKind.Unchanged && <span className={`chip chip-${data.change}`}>{data.change === ChangeKind.Added ? "New" : "Changed"}</span>}
+        {edited ? <span className="chip draft-label">Draft</span> : data.change && data.change !== ChangeKind.Unchanged && <span className={`chip chip-${data.change}`}>{data.change === ChangeKind.Added ? "New" : "Changed"}</span>}
       </div>
       <div className="doc-title">{data.doc.title}</div>
       <div className="doc-line">{firstLine}</div>

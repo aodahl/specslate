@@ -12,6 +12,8 @@ import {
   type Round,
   type Worksheet,
 } from "../../shared/model.ts";
+import { Connections } from "./Connections.tsx";
+import type { ClaudeMcp } from "../../shared/mcp.ts";
 import { api } from "./api.ts";
 
 /**
@@ -21,17 +23,21 @@ import { api } from "./api.ts";
  * switches branch, starts one, or merges another branch into this one.
  */
 export function ChatPanel({
+  inert,
+  claudeMcp,
   worksheet,
   branchId,
   onBranch,
   running,
   activity,
 }: {
+  inert?: boolean;
   worksheet: Worksheet;
   branchId: string;
   onBranch: (branchId: string) => void;
   running: boolean;
   activity: ActivityEvent[];
+  claudeMcp: ClaudeMcp;
 }) {
   const rounds = worksheet.rounds.filter((r) => r.branchId === branchId);
   const current = branchRound(worksheet, branchId);
@@ -53,7 +59,7 @@ export function ChatPanel({
   }, [worksheet.updatedAt, lastActivity, running]);
 
   return (
-    <aside className="chat">
+    <aside inert={inert} id="worksheet-chat" className="chat">
       <BranchBar
         worksheet={worksheet}
         branchId={branchId}
@@ -86,6 +92,8 @@ export function ChatPanel({
             <p>The agent stopped: {current.error}</p>
             <button
               className="small"
+              disabled={!!branch?.workingDraft}
+              title={branch?.workingDraft ? "Resolve the draft before retrying" : undefined}
               onClick={() => void api.retry(worksheet, branchId)}
             >
               Retry
@@ -93,6 +101,7 @@ export function ChatPanel({
           </div>
         )}
       </div>
+      <Connections value={claudeMcp} disabled={running} save={value => api.connections(worksheet, value)} />
       {awaiting && current ? (
         <AnswerForm
           key={`${current.id}:${current.questions.length}`}
@@ -186,7 +195,7 @@ function BranchBar({
             <option key={b.id} value={b.id}>
               {b.id === MAIN_BRANCH ? "● " : "⑂ "}
               {b.name}
-              {b.mergedInto ? " (merged)" : ""}
+              {b.workingDraft ? " · draft" : b.mergedInto ? " (merged)" : ""}
               {waiting(b.id) ? " · needs your answers" : ""}
             </option>
           ))}
@@ -252,7 +261,7 @@ function BranchBar({
 function RoundTranscript({ round, mergedInto }: { round: Round; mergedInto?: string }) {
   return (
     <section className="round">
-      <div className="round-label">Round {round.number}</div>
+      <div className="round-label">Round {round.number}{round.manual && " · Manual edits"}</div>
       {round.buildSource && <div className="build-intro small-text">
         <b>Autobuild proposal · {round.buildSource.ticketId}</b>
         <div>{round.buildSource.slug} · #{round.buildSource.messageId} · {round.buildSource.author}</div>
@@ -443,6 +452,7 @@ function PromptForm({
 
   return (
     <form className="chat-form" onSubmit={submit}>
+      {branchOf(worksheet, branchId)?.workingDraft && <span className="small-text muted">Sending creates a snapshot of your draft first.</span>}
       <textarea
         rows={3}
         value={prompt}

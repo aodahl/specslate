@@ -22,6 +22,7 @@ export function checkMerge(ws: Worksheet, targetId: string, sourceId: string): s
   const target = ws.branches.find((b) => b.id === targetId);
   const source = ws.branches.find((b) => b.id === sourceId);
   if (!target || !source) return "No such branch.";
+  for (const branch of [target, source]) if (branch.workingDraft) return `Create a snapshot or discard the draft on "${branch.name}" before merging.`;
   if (isOpen(branchRound(ws, targetId))) return `Finish the open round on "${target.name}" first.`;
   if (isOpen(branchRound(ws, sourceId))) return `Finish the open round on "${source.name}" first.`;
   const from = headSnapshot(ws, sourceId);

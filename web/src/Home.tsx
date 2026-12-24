@@ -1,3 +1,5 @@
+import { Connections } from "./Connections.tsx";
+import type { ClaudeMcp } from "../../shared/mcp.ts";
 import { ThemeSelector } from "./ThemeSelector.tsx";
 import { useEffect, useState, type FormEvent } from "react";
 import type { WorksheetSummary } from "../../shared/model.ts";
@@ -9,6 +11,7 @@ const EXAMPLE =
   "A web app where a small team plans weekly meals together: anyone can suggest recipes, the team votes, and the app builds one shared shopping list from the winning recipes.";
 
 export function Home() {
+  const [mcp, setMcp] = useState<ClaudeMcp>(null);
   const [folder, setFolder] = useState("");
   const [sheets, setSheets] = useState<WorksheetSummary[] | null>(null);
   const [prompt, setPrompt] = useState("");
@@ -23,7 +26,8 @@ export function Home() {
 
   useEffect(() => {
     let current = true;
-    api.config().then(({ folder }) => {
+    api.config().then(({ folder, claudeMcp }) => {
+      if (current) setMcp(claudeMcp);
       if (current) setFolder(folder);
       return api.list();
     }).then(
@@ -57,7 +61,7 @@ export function Home() {
     setBusy(true);
     setError(null);
     try {
-      const { worksheet } = await api.create(prompt, name);
+      const { worksheet } = await api.create(prompt, name, mcp);
       navigate(worksheet);
     } catch (err) {
       setError((err as Error).message);
@@ -108,6 +112,7 @@ export function Home() {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim() && name.trim()) void start(e);
               }}
             />
+            <Connections value={mcp} disabled={busy} save={setMcp} />
             <div className="row">
               <button type="button" className="secondary" disabled={busy} onClick={() => {
                 setCreating(false);

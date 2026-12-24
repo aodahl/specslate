@@ -10,6 +10,8 @@
 - **Shared setup** uses `specslate init --shared`. Review and commit the root `specslate.toml` and `.specslate/rules/` to share project settings and writing rules. Existing custom rules are preserved. For a personal project the command previews promotion. Run `specslate init --shared --yes` to apply it. Worksheet data stays local.
 - **Local preferences** go in ignored `.specslate/local.toml`. Set `port = 8796` to override the default. The CLI flag takes precedence over `PORT`, which takes precedence over that preference.
 
+From another terminal in the same project root, run `specslate status` to print the live URL, including the port selected by `--port 0`. The default port is `8795`. Run `specslate down` to stop the server, or press Ctrl+C in the terminal running `specslate up`.
+
 Stop the server before using these maintenance commands.
 
 - `specslate backup` creates an integrity-checked SQLite copy in `.specslate/`. Keep an additional copy outside your checkout. To restore, stop Specslate, move the current database and any adjacent journal, WAL and SHM files to a safe directory, copy the selected backup to `.specslate/specslate.db`, then restart.
@@ -17,9 +19,23 @@ Stop the server before using these maintenance commands.
 
 ## Project context
 
-- **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through specslate's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). The agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
+- **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through specslate's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). By default, the agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
 - **It can bring its own writing rules** (see below).
 - **Publish spec** and filing Autobuild tickets share one specification folder per feature on the selected local Git branch.
+
+### Claude MCP connections
+
+Choose **Claude MCP · Off** on the **New feature** form or in worksheet chat. Check **Use Claude MCP for this worksheet** and save. This lets the worksheet use personal Claude Code MCP servers and any Claude.ai connectors available to your Claude Code login. The choice applies to all branches from the next message until the server restarts. Open the same control to turn access off. Earlier messages can still contain retrieved information.
+
+Run `specslate up --claude-mcp` to start with connections enabled by default. Each worksheet can override that choice. Enabling connections loads Claude Code **user settings**. Project settings, repository `.mcp.json`, built-in tools and hooks stay disabled. Build reviews stay isolated.
+
+Specslate has no approval dialog. Claude can use tools your settings already allow. Calls that require confirmation are denied. Enter comma-separated names in **Additional permissions** for this worksheet, or repeat `--allow-mcp` at startup to grant access by default. For example, if your server is named `docs` and its search tool is `mcp__docs__search`, run
+
+```sh
+specslate up --claude-mcp --allow-mcp docs__search
+```
+
+Use `--allow-mcp docs` to approve the entire server. Only enable trusted connections. Loading user settings can start configured servers, and connected tools can read outside the project, send data or make changes without further prompts. To reset all worksheets to private mode, run `specslate down` and restart with `specslate up`.
 
 ## Features
 
@@ -108,6 +124,18 @@ Build checks alone cannot verify individual acceptance criteria. Prepare build u
 
 The round links back to its source build and message. Publishing and ticket filing remain separate actions. Answer the builder and reconcile any outstanding work in Autobuild.
 
+## Editing documents by hand
+
+Open a requirements or architecture document and hover over the text you want to change. Select the pencil to edit just that field in place. On a touch screen the pencils are always visible. You can also reach them with Tab. IDs and relationships stay fixed. Finish any open agent round on that branch first.
+
+**Done** or Ctrl/⌘ + Enter finishes the edit. **Cancel** or Escape restores the text you started with, including any earlier draft edits. Each branch has one working draft, saved locally in SQLite. Wait for **Saved** before closing the tab. Switching branches leaves the draft in place. An older snapshot offers **Branch & edit** so you can explore an alternative without changing its history.
+
+Choose **Review changes** and select a document to see its differences from the branch head. **View snapshot** shows the original. Use **Revert** while editing a field to restore its snapshot text, or **Revert document** in the document header to undo all edits to that document. **Discard** removes the branch’s entire draft. Reverting the last change clears the draft automatically.
+
+Choose **Create snapshot** to record all edits together. You can edit the summary and fold minor wording changes into the previous iteration. Manual snapshots leave the wireframes unchanged. Check related documents and wireframes when an edit changes behaviour.
+
+Sending a prompt records pending edits as a separate snapshot before Claude starts. Publishing or preparing a build at the head lets you record edits first or use the existing snapshot alone. Create a snapshot or discard pending edits on both branches before merging. Branching from a snapshot always uses the recorded version.
+
 ## History and branches
 
 **Iterations.** Each round that ends in a snapshot is an iteration. When the agent takes a snapshot, it says whether the round was a **small change** (rewording, a clearer criterion, relabeling a wireframe) and names the **theme** the iteration belongs to, such as "Voting and shopping list". A round that adds or removes a document, wireframe, requirement, acceptance criterion or ADR is never filed as small, whatever the agent says, and neither is the first round of a branch or a merge.
@@ -129,7 +157,7 @@ Every document and wireframe can show what changed since the snapshot before it.
 
 ## Using the worksheet
 
-- **Hover** over a document to see its user stories or ADRs. **Click** it to open the whole document, which you can copy as Markdown. Hover over the discussion to see all of it.
+- **Hover** over a document to see its user stories or ADRs. **Click** it to open the whole document, which you can copy as Markdown. Choose **Expand** to read requirements or architecture in the centre of the screen. Choose **Side panel** to return to the worksheet alongside the document. Hover over the discussion to see all of it.
 - **Wireframes** sit in a box below each snapshot, as live thumbnails. **Click** one to open it full size and click through it, switch to the round's other wireframes, try a narrow width, or open it in a tab of its own. They run sandboxed, with no network access.
 - The worksheet lays itself out, so nodes can't be dragged.
 - The chat panel holds the conversation. While the agent is waiting on you, its questions appear there with options; the first option is its recommendation.

@@ -1,3 +1,5 @@
+import { changeDraft } from "./manual.ts";
+import { textFields } from "../shared/manual.ts";
 import { randomUUID } from "node:crypto";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -200,6 +202,7 @@ export class WorksheetAgent {
     private readonly builtInRules: string,
     /** This machine and install, to tell whether a worksheet's saved session can be resumed here. */
     private readonly sessionHost: string,
+    private readonly connections: (id: string) => readonly string[] | null = () => null,
   ) {}
 
   isRunning(worksheetId: string): boolean {
@@ -209,18 +212,22 @@ export class WorksheetAgent {
   /** Starts a round on a branch with the user's prompt: a new product, or a change to the branch's latest snapshot. */
   async startRound(worksheetId: string, branchId: string, prompt: string): Promise<void> {
     this.assertIdle(worksheetId);
-    const ws = await this.store.get(worksheetId);
-    const branch = branchOf(ws, branchId);
-    if (!branch) throw new Error("No such branch.");
-    if (isOpen(branchRound(ws, branchId))) throw new Error("Finish the current round first: answer the agent's questions.");
-    const base = headSnapshot(ws, branchId);
-    const round = await this.addRound(worksheetId, { branchId, prompt, baseSnapshotId: base?.id });
+    const { ws, branch, base, round } = await this.store.update(worksheetId, ws => {
+      const branch = branchOf(ws, branchId);
+      if (!branch) throw new Error("No such branch.");
+      if (isOpen(branchRound(ws, branchId))) throw new Error("Finish the current round first: answer the agent's questions.");
+      const draft = branch.workingDraft;
+      if (draft) changeDraft(ws, { action: "snapshot", branchId, baseSnapshotId: draft.baseSnapshotId, revision: draft.revision });
+      const base = headSnapshot(ws, branchId);
+      const round = this.appendRound(ws, { branchId, prompt, baseSnapshotId: base?.id });
+      return { ws, branch, base, round };
+    });
     const on = branchId === MAIN_BRANCH ? "" : ` on branch "${branch.name}"`;
     const theme = base ? themeOf(ws, base.id) : undefined;
     const message = base
       ? `Round ${round.number}${on}. The draft starts as a copy of snapshot ${base.number} (read_draft shows it)${theme ? `, from the iteration with the theme "${theme}"` : ""}. The user asks:\n\n${prompt}`
       : `Round 1 of the new feature "${ws.title}"${on}. The user's prompt:\n\n${prompt}`;
-    this.step(worksheetId, round.id, message);
+    this.step(worksheetId, round.id, manualContext(ws, base) + message);
   }
 
   /**
@@ -317,7 +324,15 @@ export class WorksheetAgent {
   }
 
   private async addRound(worksheetId: string, start: RoundStart): Promise<Round> {
-    return this.store.update(worksheetId, (ws) => this.appendRound(ws, start));
+    return this.store.update(worksheetId, ws => {
+      if (start.mergeBranchId) {
+        const bad = checkMerge(ws, start.branchId, start.mergeBranchId);
+        if (bad) throw new Error(bad);
+        if (headSnapshot(ws, start.branchId)?.id !== start.baseSnapshotId ||
+            headSnapshot(ws, start.mergeBranchId)?.id !== start.mergeSnapshotId) throw new Error("Branch changed. Retry the merge.");
+      }
+      return this.appendRound(ws, start);
+    });
   }
 
   private appendRound(ws: Worksheet, start: RoundStart): Round {
@@ -370,6 +385,8 @@ export class WorksheetAgent {
     if (!round || round.status !== RoundStatus.Failed || !round.lastInput) throw new Error("There is nothing to retry.");
     await this.store.update(worksheetId, (w) => {
       const r = w.rounds.find((x) => x.id === round.id)!;
+      if (branchOf(w, branchId)?.workingDraft || branchRound(w, branchId) !== r)
+        throw new Error("Resolve manual changes before retrying.");
       r.status = RoundStatus.Working;
       delete r.error;
     });
@@ -438,6 +455,7 @@ export class WorksheetAgent {
         prompt: fresh ? `${recap(ws, roundId)}\n\n${message}` : message,
         ownServer: this.roundTools(worksheetId, roundId, new FolderReader(ws.folder)),
         ownTools: ROUND_TOOLS,
+        claudeMcp: this.connections(worksheetId) ?? undefined,
         resume,
         onActivity: activity,
         onText: (t) => activity(t.length > 160 ? `${t.slice(0, 160)}…` : t),
@@ -760,7 +778,7 @@ export function recap(ws: Worksheet, roundId: string): string {
     ...history.map((snap) => {
       const r = ws.rounds.find((x) => x.id === snap.roundId);
       const on = branchOf(ws, snap.branchId)?.name ?? snap.branchId;
-      return `- Round ${r?.number} on ${on}: "${r?.buildSource ? "Reviewed build decision" : r?.prompt ?? ""}" → snapshot ${snap.number}${snap.theme ? ` (theme "${snap.theme}")` : ""}: ${snap.summary}`;
+      return `- Round ${r?.number} on ${on}: "${r?.buildSource ? "Reviewed build decision" : r?.manual ? "Manual edits" : r?.prompt ?? ""}" → snapshot ${snap.number}${snap.theme ? ` (theme "${snap.theme}")` : ""}: ${snap.summary}`;
     }),
   ];
   if (round) {
@@ -772,4 +790,22 @@ export function recap(ws: Worksheet, roundId: string): string {
   }
   lines.push("read_draft shows this round's documents. Carry on from there.");
   return lines.join("\n");
+}
+
+// A resumed conversation can predate several consecutive manual snapshots.
+function manualContext(ws: Worksheet, base?: Snapshot) {
+  if (!base) return "";
+  let before = base;
+  while (ws.rounds.find(r => r.id === before.roundId)?.manual) {
+    const parent = ws.snapshots.find(s => s.id === before.parents[0]);
+    if (!parent) break;
+    before = parent;
+  }
+  if (before === base) return "";
+  const originals = [...before.requirements, ...before.architecture];
+  const fields = [...base.requirements, ...base.architecture].flatMap(doc => {
+    const old = textFields(originals.find(d => d.key === doc.key)!);
+    return textFields(doc).filter((f, i) => old[i]?.value !== f.value).map(f => doc.key + " / " + f.label);
+  });
+  return `The user manually edited these fields: ${JSON.stringify(fields)}. Read read_draft for the current text and preserve those choices unless asked to revise them.\n\n`;
 }

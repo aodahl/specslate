@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { validMcp } from "../shared/mcp.ts";
+import { listenForCommands, runCommand } from "./control.ts";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -11,7 +13,11 @@ import { WorksheetStore } from "./store.ts";
 
 const usage = `Usage: specslate <command>
   init [--shared] [--yes]            Initialize the current project
-  up [--port N]                      Serve this project on loopback
+  up [--port N] [--claude-mcp]       Serve this project on loopback
+    --claude-mcp                     Load personal Claude MCP connections for worksheets
+    --allow-mcp SERVER[__TOOL]       Preapprove a server or tool with --claude-mcp (repeatable)
+  status                             Print this project’s running URL
+  down                               Stop this project’s server
   backup                             Make a verified SQLite backup
   export DIRECTORY                   Write portable worksheet JSON files`;
 const assets = resolve(import.meta.dirname, import.meta.url.endsWith(".ts") ? ".." : "../..");
@@ -42,7 +48,7 @@ function acquire() {
     lock.exec("BEGIN EXCLUSIVE");
   } catch {
     lock.close();
-    throw new Error("Specslate is already running in this checkout. Stop it first.");
+    throw new Error("Specslate is already running in this checkout. Use specslate status or specslate down.");
   }
   return lock;
 }
@@ -81,15 +87,21 @@ function configure(shared: boolean, yes: boolean) {
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     shared: { type: "boolean" }, yes: { type: "boolean" }, dev: { type: "boolean" },
+    "claude-mcp": { type: "boolean" }, "allow-mcp": { type: "string", multiple: true },
     help: { type: "boolean", short: "h" }, port: { type: "string" },
   } });
   const [command, destination] = positionals;
   if (!command || values.help) return console.log(usage);
-  if (!["init", "up", "backup", "export"].includes(command) ||
+  if (!["init", "up", "status", "down", "backup", "export"].includes(command) ||
       positionals.length !== (command === "export" ? 2 : 1) ||
       ((values.shared || values.yes) && command !== "init") ||
-      ((values.port || values.dev) && command !== "up")) throw new Error(usage);
+      ((values.port || values.dev || values["claude-mcp"]) && command !== "up") ||
+      (values["allow-mcp"] && !values["claude-mcp"])) throw new Error(usage);
+  const claudeMcp = values["claude-mcp"] ? values["allow-mcp"] ?? [] : undefined;
+  if (claudeMcp && !validMcp(claudeMcp))
+    throw new Error("Use --allow-mcp SERVER or SERVER__TOOL without the mcp__ prefix.");
   checkRoot();
+  if (command === "status" || command === "down") return runCommand(command);
   ensureDirectory(state);
   const lock = acquire();
   const config = configure(!!values.shared, !!values.yes);
@@ -114,9 +126,15 @@ async function main() {
     const port = Number(values.port ?? process.env.PORT ?? config.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid port.");
     const { serve } = await import("./main.ts");
-    const server = await serve(store, assets, port, !!values.dev);
+    const server = await serve(store, assets, port, !!values.dev, claudeMcp);
+    if (claudeMcp) console.warn("Claude MCP is on by default for worksheets. Connected tools can send data and make changes without a prompt.");
     server.once("close", () => { db.close(); lock.close(); });
-    server.once("error", error => { console.error(error.message); process.exit(1); });
+    try {
+      await listenForCommands(server);
+    } catch (error) {
+      server.close();
+      throw error;
+    }
     return;
   }
   db.close();

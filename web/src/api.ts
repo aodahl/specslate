@@ -1,3 +1,5 @@
+import type { ClaudeMcp } from "../../shared/mcp.ts";
+import type { DraftAction } from "../../shared/manual.ts";
 import type { BuildProgress, BuildReview, BuildSource, Discussion } from "../../shared/build.ts";
 import { useEffect, useState } from "react";
 import type { ActivityEvent, FeatureSummary, Worksheet, WorksheetSummary } from "../../shared/model.ts";
@@ -12,6 +14,7 @@ export interface BuildRef {
 export interface WorksheetView {
   worksheet: Worksheet;
   running: boolean;
+  claudeMcp: ClaudeMcp;
   /** The other features (worksheets) in the same folder. */
   features: FeatureSummary[];
 }
@@ -19,6 +22,7 @@ export interface WorksheetView {
 interface Config {
   folder: string;
   instance: string;
+  claudeMcp: ClaudeMcp;
 }
 
 const config = fetch("/api/config", { cache: "no-store" }).then((res): Promise<Config> => res.json());
@@ -45,9 +49,11 @@ export function sheetPath(ws: WorksheetRef, sub = ""): string {
 }
 
 export const api = {
+  draft: (ws: WorksheetRef, input: DraftAction) => call<{ revision: string | null; snapshotId?: string }>("POST", sheetPath(ws, "/draft"), input),
   config: () => config,
   list: () => call<WorksheetSummary[]>("GET", "/api/worksheets"),
-  create: (prompt: string, title: string) => call<WorksheetView>("POST", "/api/worksheets", { prompt, title }),
+  create: (prompt: string, title: string, claudeMcp: ClaudeMcp) => call<WorksheetView>("POST", "/api/worksheets", { prompt, title, claudeMcp }),
+  connections: (ws: WorksheetRef, claudeMcp: ClaudeMcp) => call("POST", sheetPath(ws, "/mcp"), { claudeMcp }),
   rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
   remove: (ws: WorksheetRef) => call<void>("DELETE", sheetPath(ws)),
   prompt: (ws: WorksheetRef, branchId: string, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt, branchId }),

@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,4 +77,58 @@ test("each server enforces its own checkout and recovers interrupted work", asyn
   }
   assert.equal((await fetch(a.url + "/worksheets", { method: "POST", headers: a.headers, body: JSON.stringify({ folder: b.folder }) })).status, 400);
   assert.equal((await fetch(a.url + "/worksheets/" + a.id, { method: "PATCH", headers: a.headers, body: '{"title":"Renamed"}' })).status, 200);
+});
+
+test("status and down target the live checkout, including an automatic port", { timeout: 20000 }, async t => {
+  const dir = fixture(t), other = fixture(t);
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(root, "server/cli.ts"), "up", "--port", "0"], { cwd: dir });
+  t.after(() => { child.kill(); });
+  const exited = once(child, "exit");
+  const [line] = await Promise.race([once(child.stdout, "data"), exited]);
+  const url = String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+  assert.ok(url);
+  assert.equal(cli(other, "down").status, 0);
+  assert.equal(existsSync(join(other, ".specslate")), false);
+  assert.equal(cli(dir, "status").stdout.trim(), url);
+  assert.ok((await fetch(url + "/api/config")).ok);
+  assert.equal(cli(dir, "down").stdout.trim(), "Stopped");
+  assert.equal((await exited)[0], 0);
+  assert.equal(cli(dir, "status").status, 1);
+  assert.equal(cli(dir, "down").status, 0);
+  assert.equal(cli(dir, "init").status, 0);
+});
+
+test("Claude MCP overrides stay in memory, apply to one worksheet and can disable startup grants", async t => {
+  const store = new WorksheetStore(fixture(t), openDatabase(":memory:"));
+  const a = await store.create("First", "specs/first");
+  const b = await store.create("Second", "specs/second");
+  const server = await serve(store, root, 0, false, ["docs__search"]);
+  t.after(() => { server.close(); store.db.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = `http://127.0.0.1:${address.port}/api`;
+  const config = await (await fetch(url + "/config")).json();
+  assert.deepEqual(config.claudeMcp, ["docs__search"]);
+  const read = async (id: string) => (await (await fetch(url + "/worksheets/" + id)).json()).claudeMcp;
+  const set = (claudeMcp: unknown) => fetch(url + "/worksheets/" + a.id + "/mcp", {
+    method: "POST", headers: { "x-specslate-instance": config.instance },
+    body: JSON.stringify({ claudeMcp }),
+  });
+  assert.equal((await set(null)).status, 200);
+  assert.equal(await read(a.id), null);
+  assert.deepEqual(await read(b.id), ["docs__search"]);
+  for (const invalid of [true, ["docs, Bash"], ["mcp__docs"], [4], ["*"]]) {
+    assert.equal((await set(invalid)).status, 400);
+  }
+  assert.equal(await read(a.id), null);
+  assert.equal((await set(["issues__lookup"])).status, 200);
+  assert.deepEqual(await read(a.id), ["issues__lookup"]);
+  assert.deepEqual(store.read(a.id), a);
+});
+
+test("MCP grants need an explicit startup opt-in and accept only MCP names", t => {
+  const dir = fixture(t);
+  assert.match(cli(dir, "up", "--allow-mcp", "docs").stderr, /Usage/);
+  assert.match(cli(dir, "up", "--claude-mcp", "--allow-mcp", "docs, Bash").stderr, /SERVER/);
+  assert.match(cli(dir, "init", "--claude-mcp").stderr, /Usage/);
 });

@@ -305,6 +305,10 @@ button.danger {
 }
 .chat-toggle {
   position: relative;
+  white-space: nowrap;
+}
+.chat-toggle svg {
+  display: block;
 }
 .badge-dot {
   position: absolute;
@@ -321,6 +325,12 @@ button.danger {
   display: flex;
   min-height: 0;
   position: relative;
+}
+.sheet-body.chat-hidden {
+  --chat-w: 0px;
+}
+.sheet-body.chat-hidden > .chat {
+  display: none;
 }
 .canvas {
   flex: 1;
@@ -850,6 +860,11 @@ button.danger {
 
 /* Document panel */
 .doc-panel {
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  height: auto;
+  left: auto;
   position: absolute;
   top: 12px;
   right: calc(var(--chat-w) + 12px);
@@ -859,9 +874,28 @@ button.danger {
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 12px 40px rgba(20, 30, 60, 0.2);
+  z-index: 20;
+}
+.doc-panel[open] {
   display: flex;
   flex-direction: column;
-  z-index: 20;
+}
+.doc-panel:modal {
+  border-radius: 12px;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1000px, calc(100% - 56px));
+  height: calc(100% - 56px);
+  max-width: none;
+  max-height: none;
+}
+.doc-panel::backdrop {
+  background: rgba(20, 24, 36, 0.55);
+}
+.doc-panel:modal .doc-panel-body {
+  padding: 28px clamp(24px, 6vw, 84px) 48px;
+  font-size: 16px;
 }
 .doc-panel-head {
   display: flex;
@@ -1540,10 +1574,18 @@ a.button.small {
     border: 0;
     box-shadow: none;
   }
+  .doc-panel:modal {
+    border: 0;
+    border-radius: 0;
+    width: 100%;
+    height: 100%;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
   .doc-panel-head {
     flex-wrap: wrap;
   }
-  .doc-panel-body {
+  .doc-panel-body,
+  .doc-panel:modal .doc-panel-body {
     padding: 14px 16px 24px;
   }
 
@@ -1755,3 +1797,98 @@ a.button.small {
   font: inherit;
   resize: vertical;
 }
+
+/* Manual drafts */
+.doc-panel-head { flex-wrap: wrap; }
+.draft-label { color: var(--warn); }
+.draft-bar, .manual-dialog header, .manual-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.draft-bar { background: var(--warn-soft); font-size: 13px; }
+.manual-dialog {
+  width: min(680px, 96vw);
+  max-height: 92dvh;
+  padding: 0;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 16px 60px #0003;
+}
+.manual-dialog[open] { display: flex; flex-direction: column; }
+.manual-dialog::backdrop { background: #11162266; }
+.manual-dialog h2 { font-size: 18px; margin: 0; }
+.manual-dialog footer { border-top: 1px solid var(--line); border-bottom: 0; }
+.manual-dialog input[type=checkbox] { width: auto; accent-color: var(--accent); }
+.manual-scroll { overflow: auto; padding: 16px 20px; line-height: 1.5; }
+.manual-scroll p { margin: 0 0 12px; }
+.manual-scroll textarea { field-sizing: content; min-height: 42px; max-height: 40dvh; margin-top: 4px; }
+.manual-document { display: block; width: 100%; text-align: left; margin-bottom: 10px; }
+
+.chat > .connections { padding: 6px 14px; border-top: 1px solid var(--line); }
+.connections-dialog {
+  width: min(440px, 92vw);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--panel);
+}
+.connections-dialog::backdrop { background: rgb(0 0 0 / 38%); }
+.connections-dialog form { display: grid; gap: 14px; }
+.connections-dialog input[type=checkbox] { width: auto; margin-right: 8px; accent-color: var(--accent); }
+.connections-dialog input:not([type=checkbox]) { margin-top: 6px; }
+.connections-dialog p { margin: 0; font-size: 13px; }
+.connections-dialog .row { justify-content: flex-end; }
+
+/* Keep the pencil's space stable when moving between adjacent fields. */
+.edit-pencil {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: -3px 0 -3px 3px;
+  border: none;
+  color: var(--accent);
+  background: transparent;
+}
+.edit-pencil:is(:hover, :focus-visible) { background: var(--accent-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .edit-pencil { opacity: 0; }
+  .editable-text:hover > .edit-pencil,
+  .edit-pencil:focus-visible { opacity: 1; }
+}
+@media (any-pointer: coarse) {
+  .edit-pencil { opacity: 1; width: 32px; height: 32px; margin-block: 0; }
+}
+.inline-editor {
+  display: block;
+  margin-block: 4px 8px;
+  white-space: normal;
+  cursor: auto;
+}
+.inline-editor textarea {
+  display: block;
+  min-height: 2.6em;
+  max-height: 45dvh;
+  resize: none;
+  line-height: 1.5;
+  border-color: var(--accent);
+}
+.inline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.draft-bar select { max-width: min(220px, 100%); font-size: 12px; padding: 4px 8px; }

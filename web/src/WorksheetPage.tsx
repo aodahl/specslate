@@ -1,7 +1,8 @@
+import { DraftDialog, type DraftSelection } from "./ManualDraft.tsx";
 import { ThemeSelector } from "./ThemeSelector.tsx";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type NodeMouseHandler } from "@xyflow/react";
-import { MAIN_BRANCH, RoundStatus, branchOf, branchRound, type Worksheet } from "../../shared/model.ts";
+import { MAIN_BRANCH, RoundStatus, isOpen, headSnapshot, branchOf, branchRound, type Branch, type Worksheet } from "../../shared/model.ts";
 import { branchExportDir } from "../../shared/slug.ts";
 import { api, useWorksheet } from "./api.ts";
 import { buildGraph, type WorksheetNode } from "./graph.ts";
@@ -20,6 +21,9 @@ export function WorksheetPage({ id }: { id: string }) {
   const [tracking, setTracking] = useState<TrackingSelection | null>(null);
   const [build, setBuild] = useState<{ snapshotId: string; publishOnly: boolean } | null>(null);
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
+  const [savingBranch, setSavingBranch] = useState<Branch>();
+  const savingField = !!savingBranch;
+  const [selection, setSelection] = useState<DraftSelection | null>(null);
   const [openWireframe, setOpenWireframe] = useState<OpenWireframe | null>(null);
   const closeWireframe = useCallback(() => setOpenWireframe(null), []);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -27,12 +31,24 @@ export function WorksheetPage({ id }: { id: string }) {
   const [changesShown, showChanges] = useShowChanges(id);
   const ws = view?.worksheet;
 
-  // The branch the chat is on: at first, the one worked on last.
+  // Restore the most recent work, including edits on a fork with no rounds yet.
   const [chosenBranch, setBranch] = useState<string | null>(null);
-  const branchId = (ws && chosenBranch && branchOf(ws, chosenBranch) ? chosenBranch : ws?.rounds.at(-1)?.branchId) ?? MAIN_BRANCH;
+  const lastRound = ws?.rounds.at(-1);
+  const recentDraft = ws?.branches.filter(b => b.workingDraft)
+    .sort((a, b) => b.workingDraft!.updatedAt.localeCompare(a.workingDraft!.updatedAt))[0];
+  const initial = recentDraft && recentDraft.workingDraft!.updatedAt > (lastRound?.createdAt ?? "") ? recentDraft.id : lastRound?.branchId;
+  const branchId = (ws && chosenBranch && branchOf(ws, chosenBranch) ? chosenBranch : initial) ?? MAIN_BRANCH;
+  useEffect(() => {
+    if (ws && !chosenBranch) setBranch(branchId);
+  }, [ws, chosenBranch, branchId]);
 
-  const head = ws?.branches.find((b) => b.id === branchId)?.headSnapshotId ?? ws?.snapshots.at(-1)?.id;
+  const active = ws && branchOf(ws, branchId);
+  const latest = ws && headSnapshot(ws, branchId);
+  const draft = active?.workingDraft;
+  const changedCount = new Set(draft?.edits.map(e => e.key)).size;
+  const head = latest?.id ?? ws?.snapshots.at(-1)?.id;
 
+  const [chatHidden, setChatHidden] = useState(false);
   // On a narrow screen the chat covers the canvas, and the header switches between them.
   const [showChat, setShowChat] = useState(false);
   const current = ws && branchRound(ws, branchId);
@@ -76,6 +92,7 @@ export function WorksheetPage({ id }: { id: string }) {
       api.createBranch(ws, name.trim(), snapshotId).then(
         (r) => {
           setBranch(r.branchId);
+          setChatHidden(false);
           setShowChat(true);
         },
         (e: Error) => setActionError(e.message),
@@ -84,29 +101,55 @@ export function WorksheetPage({ id }: { id: string }) {
     [ws],
   );
 
+  const handoff = useCallback((snapshotId: string, publishOnly: boolean) => {
+    const base = ws?.snapshots.find(s => s.id === snapshotId);
+    const branch = active?.headSnapshotId === snapshotId ? active : ws?.branches.find(b => b.id === base?.branchId);
+    if (base && branch?.workingDraft?.baseSnapshotId === snapshotId)
+      setSelection({ base, branch, mode: publishOnly ? "publish" : "build" });
+    else setBuild({ snapshotId, publishOnly });
+  }, [ws, active]);
+
   const actions = useMemo<WorksheetActions | null>(
     () =>
       view && {
         worksheet: view.worksheet,
         running: view.running,
         openDoc: (roundId, key) => setOpenDoc({ roundId, key }),
-        prepareBuild: (snapshotId: string) => setBuild({ snapshotId, publishOnly: false }),
-        publishSpec: (snapshotId: string) => setBuild({ snapshotId, publishOnly: true }),
+        prepareBuild: (snapshotId: string) => handoff(snapshotId, false),
+        publishSpec: (snapshotId: string) => handoff(snapshotId, true),
         openWireframe: (roundId, key) => setOpenWireframe({ roundId, key }),
         toggle,
         branchFrom,
         selectBranch: setBranch,
       },
-    [view, toggle, branchFrom],
+    [view, toggle, branchFrom, handoff],
   );
 
   if (!view || !actions || !ws) {
     return <div className="loading">{error ?? "Loading worksheet…"}</div>;
   }
+  const opened = ws.snapshots.find(s => s.roundId === openDoc?.roundId);
+  // A concurrent checkpoint must not unmount an editor holding unsaved text.
+  const editBranch = (opened && (latest === opened ? active : ws.branches.find(b => b.id === opened.branchId && b.headSnapshotId === opened.id))) ?? savingBranch;
+  async function edit() {
+    if (!ws || !opened || !openDoc) return;
+    let branch = editBranch;
+    if (!branch) {
+      const name = window.prompt(`Name a new branch to edit snapshot ${opened.number}.`);
+      if (!name?.trim()) return;
+      try {
+        const result = await api.createBranch(ws, name.trim(), opened.id);
+        branch = branchOf(result.worksheet, result.branchId)!;
+      } catch (e) { setActionError((e as Error).message); return; }
+    }
+    setBranch(branch.id);
+    setShowChat(false);
+  }
+  const chatToggleLabel = chatHidden ? "Show chat" : "Hide chat";
   return (
     <WorksheetContext.Provider value={actions}>
       <div className="sheet-page">
-        <header className="sheet-header">
+        <header className="sheet-header" inert={savingField}>
           <button className="secondary small" onClick={() => navigate(null)} aria-label="Back to worksheets">
             ←<span className="wide-only"> Worksheets</span>
           </button>
@@ -117,35 +160,90 @@ export function WorksheetPage({ id }: { id: string }) {
           <span className="grow" />
           {view.running && <span className="status-working">Agent working…</span>}
           {head && <BuildTracker key={ws.id} ws={ws} head={head} selection={tracking} select={setTracking}
-            openBranch={(id) => { setBranch(id); setTracking(null); setShowChat(true); }} />}
+            openBranch={(id) => { setBranch(id); setTracking(null); setChatHidden(false); setShowChat(true); }} />}
           <ThemeSelector />
+          <button
+            className="secondary small wide-only chat-toggle"
+            onClick={() => setChatHidden((hidden) => !hidden)}
+            title={chatToggleLabel}
+            aria-label={needsYou && chatHidden ? "Show chat, needs your reply" : chatToggleLabel}
+            aria-expanded={!chatHidden}
+            aria-controls="worksheet-chat"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M15 3v18" />
+              {!chatHidden && <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4Z" fill="currentColor" />}
+            </svg>
+            {needsYou && chatHidden && <span className="badge-dot" aria-hidden="true" />}
+          </button>
           <button className="secondary small narrow-only chat-toggle" onClick={() => setShowChat((v) => !v)} aria-pressed={showChat}>
             {showChat ? "Worksheet" : "Chat"}
             {needsYou && !showChat && <span className="badge-dot" aria-label="needs your reply" />}
           </button>
         </header>
+        {active && latest && (draft || active.id !== latest.branchId) && <div className="draft-bar" inert={savingField}>
+          <strong>{active.name} · {draft ? "Draft" : "Branched from snapshot " + latest.number}</strong>
+          {draft && <span>{changedCount} {changedCount === 1 ? "document" : "documents"} changed · Saved</span>}
+          <span className="grow" />
+          {!isOpen(current) && <select aria-label="Open document" value="" onChange={e => {
+            setOpenDoc({ roundId: latest.roundId, key: e.target.value });
+            setShowChat(false);
+          }}>
+            <option value="" disabled>Open document…</option>
+            {[...latest.requirements, ...latest.architecture].map(doc => <option key={doc.key} value={doc.key}>{doc.title}</option>)}
+          </select>}
+          {draft && <>
+            <button className="secondary small" onClick={() => setSelection({ branch: active, base: latest, mode: "review" })}>Review changes</button>
+            <button className="secondary small" onClick={() => {
+              if (confirm(`Discard all draft changes on ${active.name}?`))
+                api.draft(ws, { action: "discard", branchId, revision: draft.revision, baseSnapshotId: latest.id }).catch(e => setActionError(e.message));
+            }}>Discard</button>
+            <button className="small" onClick={() => setSelection({ branch: active, base: latest, mode: "snapshot" })}>Create snapshot</button>
+          </>}
+        </div>}
         {(error || actionError) && (
           <div className="sheet-error error" onClick={() => setActionError(null)}>
             {error ?? actionError}
           </div>
         )}
-        <div className={`sheet-body${showChat ? " show-chat" : ""}`}>
+        <div className={`sheet-body${chatHidden ? " chat-hidden" : ""}${showChat ? " show-chat" : ""}`}>
           <ReactFlowProvider>
-            <Canvas unravelled={unravelled} branchId={branchId} />
+            <Canvas unravelled={unravelled} branchId={branchId} inert={savingField} />
           </ReactFlowProvider>
-          {openDoc && (
+          {openDoc && !selection && (
             <DocPanel
               worksheet={ws}
               features={view.features}
+              key={openDoc.roundId + ":" + openDoc.key + ":" + editBranch?.id}
               open={openDoc}
+              onExpand={expanded => setOpenDoc({ ...openDoc, expanded })}
+              branch={editBranch}
+              onBranch={edit}
+              pending={savingField}
+              onPending={saving => setSavingBranch(saving ? editBranch : undefined)}
               showChanges={changesShown(openDoc.key)}
               onShowChanges={(show) => showChanges(openDoc.key, show)}
               onClose={() => setOpenDoc(null)}
             />
           )}
-          <ChatPanel worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
+          <ChatPanel inert={savingField} claudeMcp={view.claudeMcp} worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
         </div>
-        {build && <BuildDialog ws={ws} {...build} onTrack={(target) => { setTracking({ snapshotId: build.snapshotId, target }); setBuild(null); }} onExport={() => { exportSnapshot(build.snapshotId); setBuild(null); }} onClose={() => setBuild(null)} />}
+        {selection && <DraftDialog ws={ws} selection={selection} close={() => setSelection(null)}
+          review={key => {
+            setBranch(selection.branch.id);
+            setOpenDoc({ key, roundId: selection.base.roundId });
+            showChanges(key, true);
+            setShowChat(false);
+            setSelection(null);
+          }}
+          complete={snapshotId => {
+            setSelection(null);
+            setOpenDoc(null);
+            if (selection.mode === "build" || selection.mode === "publish")
+              setBuild({ snapshotId, publishOnly: selection.mode === "publish" });
+          }} />}
+        {build && ws.snapshots.some(s => s.id === build.snapshotId) && <BuildDialog ws={ws} {...build} onTrack={(target) => { setTracking({ snapshotId: build.snapshotId, target }); setBuild(null); }} onExport={() => { exportSnapshot(build.snapshotId); setBuild(null); }} onClose={() => setBuild(null)} />}
         {openWireframe && (
           <WireframeViewer
             initialMode={window.matchMedia(NARROW).matches ? "Narrow" : "Fit"}
@@ -185,7 +283,7 @@ function useUnravelled(worksheetId: string): [ReadonlySet<string>, (id: string) 
   return [set, toggle];
 }
 
-function Canvas({ unravelled, branchId }: { unravelled: ReadonlySet<string>; branchId: string }) {
+function Canvas({ unravelled, branchId, inert }: { inert: boolean; unravelled: ReadonlySet<string>; branchId: string }) {
   const { worksheet, running, openWireframe } = useActionsFromContext();
   const { fitView } = useReactFlow();
   const { nodes, edges, focus } = useMemo(() => buildGraph(worksheet, running, unravelled, branchId), [worksheet, running, unravelled, branchId]);
@@ -226,7 +324,7 @@ function Canvas({ unravelled, branchId }: { unravelled: ReadonlySet<string>; bra
   );
 
   return (
-    <div className="canvas">
+    <div className="canvas" inert={inert}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

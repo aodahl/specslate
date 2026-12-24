@@ -1,3 +1,7 @@
+import { validMcp, type ClaudeMcp } from "../shared/mcp.ts";
+import { changeDraft } from "./manual.ts";
+import type { DraftAction } from "../shared/manual.ts";
+import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -20,16 +24,19 @@ import { WorksheetAgent } from "./worksheetAgent.ts";
  * worksheet, and the page (built assets or Vite during development).
  */
 
-export async function serve(store: WorksheetStore, root: string, port: number, dev: boolean) {
+export async function serve(store: WorksheetStore, root: string, port: number, dev: boolean, claudeMcp?: readonly string[]) {
   const folder = store.folder;
-  const config = { folder, instance: randomUUID() };
+  const config = { folder, instance: randomUUID(), claudeMcp: claudeMcp ?? null };
+  // Grants belong to this server session, never to a worksheet export or a repository.
+  const overrides = new Map<string, ClaudeMcp>();
+  const connections = (id: string) => overrides.has(id) ? overrides.get(id)! : config.claudeMcp;
   const runner = new AgentRunner({
     model: process.env.SPECSLATE_MODEL,
     effort: (process.env.SPECSLATE_EFFORT || undefined) as Effort | undefined,
     cwd: folder,
   });
   const builds = new Builds((input) => analyze(input, runner, store), undefined, new ReviewStore(store.db), (ws) => otherFeatures(store, ws));
-  const agent = new WorksheetAgent(store, runner, join(root, "rules"), `${hostname()}:${folder}`);
+  const agent = new WorksheetAgent(store, runner, join(root, "rules"), `${hostname()}:${folder}`, connections);
   await agent.recover(store.interrupted());
 
   class HttpError extends Error {
@@ -43,7 +50,7 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
 
   /** A worksheet as the page gets it: with whether the agent is running, and the folder's other features. */
   async function view(ws: Worksheet) {
-    return { worksheet: ws, running: agent.isRunning(ws.id), features: await otherFeatures(store, ws) };
+    return { worksheet: ws, claudeMcp: connections(ws.id), running: agent.isRunning(ws.id), features: await otherFeatures(store, ws) };
   }
 
   async function body<T>(req: IncomingMessage): Promise<T> {
@@ -79,9 +86,9 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
   }
 
   /** Runs an agent action, reporting "busy" or a refused action as 409. */
-  async function act(fn: () => Promise<void>): Promise<void> {
+  async function act<T>(fn: () => Promise<T>): Promise<T> {
     try {
-      await fn();
+      return await fn();
     } catch (err) {
       throw new HttpError(409, err instanceof Error ? err.message : String(err));
     }
@@ -96,13 +103,15 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
       throw new HttpError(409, "Specslate restarted. Reload this tab before making changes.");
     if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list());
     if (path === "/api/worksheets" && method === "POST") {
-      const b = await body<{ title?: string; prompt?: string }>(req);
+      const b = await body<{ title?: string; prompt?: string; claudeMcp?: unknown }>(req);
       const prompt = str(b.prompt, "A prompt");
       const title = str(b.title, "A feature name", 120);
       const exportDir = defaultExportDir(title);
       const clash = (await store.list()).find((s) => s.title.toLowerCase() === title.toLowerCase() || s.exportDir === exportDir);
       if (clash) throw new HttpError(409, `This folder already has a feature "${clash.title}". Open it, or choose another name.`);
+      if (b.claudeMcp !== undefined && !validMcp(b.claudeMcp)) throw new HttpError(400, "Invalid Claude MCP permissions.");
       const ws = await store.create(title, exportDir);
+      if (b.claudeMcp !== undefined) overrides.set(ws.id, b.claudeMcp);
       await act(() => agent.startRound(ws.id, MAIN_BRANCH, prompt));
       return send(res, 201, await view(await store.get(ws.id)));
     }
@@ -142,8 +151,17 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
     if (sub === "" && method === "DELETE") {
       if (agent.isRunning(id)) throw new HttpError(409, "The agent is working on this feature. Wait for it to finish, then delete it.");
       await store.remove(id);
+      overrides.delete(id);
       res.writeHead(204).end();
       return;
+    }
+    if (sub === "/mcp" && method === "POST") {
+      const { claudeMcp } = await body<{ claudeMcp?: unknown }>(req);
+      if (!validMcp(claudeMcp)) throw new HttpError(400, "Invalid Claude MCP permissions.");
+      if (agent.isRunning(id)) throw new HttpError(409, "Wait for the agent to finish before changing connections.");
+      overrides.set(id, claudeMcp);
+      store.refresh(id);
+      return send(res, 200, { claudeMcp });
     }
     if (sub === "/events" && method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -175,6 +193,11 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
         clearInterval(poll);
       });
       return;
+    }
+    if (sub === "/draft" && method === "POST") {
+      const input = await body<DraftAction>(req);
+      const result = await act(() => store.update(id, w => changeDraft(w, input)));
+      return send(res, 200, result);
     }
     if (sub === "/rounds" && method === "POST") {
       const b = await body<{ prompt?: string; branchId?: string }>(req);
@@ -332,9 +355,8 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
     else void serveBuilt(res, path);
   });
 
-  server.listen(port, "127.0.0.1", () => {
-    const address = server.address();
-    if (address && typeof address !== "string") console.log(`Specslate on http://127.0.0.1:${address.port}`);
-  });
+  if (vite) server.once("close", () => void vite.close());
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
   return server;
 }

@@ -208,6 +208,7 @@ export interface ChatMessage {
 }
 
 export interface Round {
+  manual?: boolean;
   buildSource?: import("./build.ts").BuildSource;
   id: string;
   /** 1 for the first round. */
@@ -266,6 +267,7 @@ export const MAIN_BRANCH = "main";
  * conversation with the agent. Other features see the main branch's head.
  */
 export interface Branch {
+  workingDraft?: WorkingDraft;
   id: string;
   name: string;
   createdAt: string;
@@ -367,4 +369,17 @@ export function relatedName(r: RelatedDoc, features: FeatureSummary[]): string {
   const f = features.find((x) => x.id === r.feature);
   const d = f?.docs.find((x) => x.key === r.key);
   return f ? `${f.title} › ${d?.title ?? r.key}` : `${r.feature}/${r.key}`;
+}
+
+export interface TextEdit {
+  key: string;
+  field: string;
+  value: string;
+}
+
+export interface WorkingDraft {
+  baseSnapshotId: string;
+  revision: string;
+  updatedAt: string;
+  edits: TextEdit[];
 }

@@ -117,4 +117,6 @@ await store.update(sheet.id, ws => {
   }
 });
 console.log("Sample worksheet in memory. Changes disappear on exit. Export folder:", folder);
-await serve(store, resolve(import.meta.dirname, ".."), 0, false);
+const server = await serve(store, resolve(import.meta.dirname, ".."), 0, false);
+const address = server.address();
+if (address && typeof address !== "string") console.log(`Specslate on http://127.0.0.1:${address.port}`);

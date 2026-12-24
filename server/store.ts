@@ -93,6 +93,11 @@ export class WorksheetStore {
     if (!this.db.prepare("DELETE FROM worksheets WHERE id=?").run(id).changes) throw new Error(`No worksheet ${id}`);
   }
 
+  /** Refresh connected views after a change to in-memory worksheet settings. */
+  refresh(id: string) {
+    this.events.emit(`change:${id}`, this.read(id));
+  }
+
   subscribe(id: string, onChange: (ws: Worksheet) => void, onActivity: (e: ActivityEvent) => void): () => void {
     const change = `change:${id}`;
     const activity = `activity:${id}`;
