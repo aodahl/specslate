@@ -1,5 +1,8 @@
 # Specslate
 
+[![CI](https://github.com/aodahl/specslate/actions/workflows/ci.yml/badge.svg)](https://github.com/aodahl/specslate/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Turn a product idea into **user stories, architecture decisions and clickable wireframes** on a versioned canvas.
 
 Describe a feature in chat. Specslate uses Claude Code to read the project, ask questions and draft a specification. Each round leaves a snapshot you can inspect, compare or branch from.
