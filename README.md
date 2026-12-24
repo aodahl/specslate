@@ -4,7 +4,7 @@ Turn a product idea into **user stories, architecture decisions and clickable wi
 
 Describe a feature in chat. Specslate uses Claude Code to read the project, ask questions and draft a specification. Each round leaves a snapshot you can inspect, compare or branch from.
 
-![Specslate produces a feature specification. Export Markdown and HTML for your own build process or review and file tickets in Autobuild.](docs/images/build-paths.svg)
+![Specslate produces a feature specification. Export Markdown and HTML for your own build process or review and file implementation tickets.](docs/images/build-paths.svg)
 
 [Watch the walkthrough](#watch-a-spec-evolve) · [Try the demo](#try-the-demo) · [Read the guide](docs/guide.md)
 
@@ -34,11 +34,11 @@ Hide cancelled trains while keeping three usable departures. Compare the two sna
 </details>
 
 <details>
-<summary><strong>3. Prepare an Autobuild handoff · 40 seconds</strong></summary>
+<summary><strong>3. Prepare an <a href="https://autobuild.run">Autobuild</a> handoff · 40 seconds</strong></summary>
 
-Trace the cancellation rule to a proposed ticket, inspect its history and select it with its prerequisite. This recording uses a simulated Autobuild board. No real tickets or builds were created.
+Trace the cancellation rule to a proposed ticket, inspect its history and select it with its prerequisite. This recording uses a simulated [Autobuild](https://autobuild.run) board. No real tickets or builds were created.
 
-![A cancellation rule leads to an Autobuild ticket and its prerequisite.](docs/images/03-autobuild-handoff.webp)
+![A cancellation rule leads to a proposed ticket and its prerequisite.](docs/images/03-autobuild-handoff.webp)
 
 [Download the MP4](docs/videos/03-autobuild-handoff.mp4?raw=true)
 
@@ -86,7 +86,7 @@ From another terminal in the same project root, run `specslate status` to print 
 
 - [Compare snapshots and merge branches](docs/guide.md#history-and-branches) to bring an alternative design back into the main specification.
 - [Publish a specification](docs/guide.md#publishing-a-specification) as Markdown and HTML on a local Git branch.
-- Optionally [hand off to Autobuild](docs/autobuild.md), a separate tool for implementation. Track progress against acceptance criteria and bring follow-up decisions back into the worksheet.
+- Optionally [hand off](docs/autobuild.md) to [Autobuild](https://autobuild.run), a separate tool for implementation. Track progress against acceptance criteria and bring follow-up decisions back into the worksheet.
 
 ## Roadmap
 
