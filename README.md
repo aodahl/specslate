@@ -1,6 +1,7 @@
 # Specslate
 
 [![CI](https://github.com/aodahl/specslate/actions/workflows/ci.yml/badge.svg)](https://github.com/aodahl/specslate/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/specslate.svg)](https://www.npmjs.com/package/specslate)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn a product idea into **user stories, architecture decisions and clickable wireframes** on a versioned canvas.
@@ -26,18 +27,16 @@ This separate, preloaded demo uses a scripted conversation and sample train time
 
 ## Use Specslate in your project
 
-Sign in to Claude Code for agent conversations. From the Specslate source checkout, build and install the CLI with Node.js 22.13+ and npm.
+Use Node.js 22.13+ and npm. Sign in to Claude Code for agent conversations. From the root of the project you want to design, start Specslate without a global install.
 
 ```sh
-npm ci
-npm pack
-npm install --global ./specslate-0.1.0.tgz
+npx specslate up
 ```
 
-Then run the following in the project you want to design.
+Or install the CLI globally and run it from your project root.
 
 ```sh
-specslate init
+npm install -g specslate
 specslate up
 ```
 
