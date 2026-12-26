@@ -48,7 +48,7 @@
     "type": "git",
     "url": "git+https://github.com/aodahl/specslate.git"
   },
-  "homepage": "https://github.com/aodahl/specslate#readme",
+  "homepage": "https://specslate.alexdahl.ca/",
   "bugs": "https://github.com/aodahl/specslate/issues",
   "keywords": [
     "specification",
