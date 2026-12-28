@@ -23,20 +23,20 @@ Stop the server before using these maintenance commands.
 
 ## Project context
 
-- **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through specslate's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). By default, the agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
+- **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through specslate's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). By default, neither provider has access to personal MCP servers or additional file, shell or web tools. Claude Code also skips your settings, CLAUDE.md files and hooks.
 - **It can bring its own writing rules** (see below).
 - **Publish spec** and filing Autobuild tickets share one specification folder per feature on the selected local Git branch.
 
 ### Model and reasoning
 
-Tap the Claude or OpenAI icon when starting a feature or between turns in worksheet chat. Choose a provider, model and reasoning level, then tap **Apply**. Each worksheet saves its choice locally for all branches and build reviews. Higher effort can take longer and cost more. When you change models, the selector limits effort to the options available for that model.
+Tap the Claude or OpenAI icon when starting a feature or between turns in worksheet chat. Select **Claude** for Claude Code or **OpenAI** for Codex CLI. Choose a model and reasoning level, then tap **Apply**. Each worksheet saves its choice locally for all branches and build reviews. Higher effort can take longer and cost more. When you change models, the selector limits effort to the options available for that model.
 
 - **Claude** uses your Claude Code sign-in and can resume a local conversation. The picker includes Opus 5.6, Opus 5.5, Sonnet 5.5, Fable 5.2, Fable 5.1 and Fable 5. Model access depends on your account. The default is Opus 5.5 at medium effort.
 - **Codex CLI** uses your [ChatGPT sign-in](https://developers.openai.com/codex/auth) and the usage limits of your plan. Install or update with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Check `codex login status` in the shell that starts Specslate. Specslate rejects API-key sessions. Leave your CLI signed in while using Codex.
 
 Specslate reads the available Codex models and supported reasoning levels at startup. Restart Specslate after installing Codex or changing accounts. If a saved model is unavailable, choose another in worksheet chat. This integration uses the experimental Codex app-server protocol and was tested with Codex CLI 0.177.4.
 
-Switching providers sends worksheet context to the newly selected provider, including earlier decisions and answers. Each Codex step uses an ephemeral read-only thread with a worksheet recap and access to the saved draft through Specslate tools. Personal Claude connections are available only with Claude.
+Switching providers sends worksheet context to the newly selected provider, including earlier decisions and answers. Each Codex step uses an ephemeral read-only thread with a worksheet recap and access to the saved draft through Specslate tools. Each provider has its own MCP settings.
 
 ### OpenAI MCP connections
 
