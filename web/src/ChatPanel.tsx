@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AgentSelector } from "./AgentSelector.tsx";
+import type { AgentChoice, AgentConfig } from "../../shared/agent.ts";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   MAIN_BRANCH,
   MessageRole,
@@ -24,7 +26,9 @@ import { api } from "./api.ts";
  */
 export function ChatPanel({
   inert,
+  agents, choice,
   claudeMcp,
+  codexMcp,
   worksheet,
   branchId,
   onBranch,
@@ -37,8 +41,12 @@ export function ChatPanel({
   onBranch: (branchId: string) => void;
   running: boolean;
   activity: ActivityEvent[];
+  agents: AgentConfig;
+  choice: AgentChoice;
   claudeMcp: ClaudeMcp;
+  codexMcp: boolean;
 }) {
+  const unavailable = choice.provider === "openai" && (!!agents.codexError || !agents.models.some(m => m.model === choice.model));
   const rounds = worksheet.rounds.filter((r) => r.branchId === branchId);
   const current = branchRound(worksheet, branchId);
   const awaiting = !running && current?.status === RoundStatus.AwaitingAnswers;
@@ -57,6 +65,13 @@ export function ChatPanel({
       behavior: "smooth",
     });
   }, [worksheet.updatedAt, lastActivity, running]);
+
+  const agentControls = <>
+      <AgentSelector config={agents} value={choice} disabled={running} save={value => api.agent(worksheet, value)} />
+      {choice.provider === "openai"
+        ? <Connections provider="openai" value={codexMcp} disabled={running} save={value => api.connections(worksheet, { codexMcp: value })} />
+        : <Connections provider="claude" value={claudeMcp} disabled={running} save={value => api.connections(worksheet, { claudeMcp: value })} />}
+  </>;
 
   return (
     <aside inert={inert} id="worksheet-chat" className="chat">
@@ -92,7 +107,7 @@ export function ChatPanel({
             <p>The agent stopped: {current.error}</p>
             <button
               className="small"
-              disabled={!!branch?.workingDraft}
+              disabled={unavailable || !!branch?.workingDraft}
               title={branch?.workingDraft ? "Resolve the draft before retrying" : undefined}
               onClick={() => void api.retry(worksheet, branchId)}
             >
@@ -101,9 +116,10 @@ export function ChatPanel({
           </div>
         )}
       </div>
-      <Connections value={claudeMcp} disabled={running} save={value => api.connections(worksheet, value)} />
       {awaiting && current ? (
         <AnswerForm
+          agentControls={agentControls}
+          disabled={unavailable}
           key={`${current.id}:${current.questions.length}`}
           worksheet={worksheet}
           branchId={branchId}
@@ -111,10 +127,11 @@ export function ChatPanel({
         />
       ) : (
         <PromptForm
+          agentControls={agentControls}
           key={branchId}
           worksheet={worksheet}
           branchId={branchId}
-          disabled={running || isOpen(current)}
+          disabled={unavailable || running || isOpen(current)}
         />
       )}
     </aside>
@@ -279,7 +296,7 @@ function RoundTranscript({ round, mergedInto }: { round: Round; mergedInto?: str
       ))}
       {round.costUsd !== undefined && (
         <div className="round-cost muted">
-          Agent cost so far ${round.costUsd.toFixed(2)}
+          Claude cost so far ${round.costUsd.toFixed(2)}
         </div>
       )}
     </section>
@@ -303,10 +320,14 @@ function Activity({ activity }: { activity: ActivityEvent[] }) {
 }
 
 function AnswerForm({
+  agentControls,
+  disabled,
   worksheet,
   branchId,
   round,
 }: {
+  agentControls: ReactNode;
+  disabled: boolean;
   worksheet: Worksheet;
   branchId: string;
   round: Round;
@@ -360,16 +381,17 @@ function AnswerForm({
           onChange={(e) => setNote(e.target.value)}
         />
       </div>
-      <div className="row answers-actions">
-        {unanswered > 0 && (
-          <span className="muted small-text">
-            {unanswered} left blank: the agent will use its recommendation.
-          </span>
-        )}
+      {unanswered > 0 && (
+        <span className="muted small-text">
+          {unanswered} left blank: the agent will use its recommendation.
+        </span>
+      )}
+      <div className="row agent-actions answers-actions">
+        {agentControls}
         <span className="grow" />
         <button
           type="submit"
-          disabled={busy || (open.length === 0 && !note.trim())}
+          disabled={disabled || busy || (open.length === 0 && !note.trim())}
         >
           {busy ? "Sending…" : "Send answers"}
         </button>
@@ -422,10 +444,12 @@ function QuestionField({
 }
 
 function PromptForm({
+  agentControls,
   worksheet,
   branchId,
   disabled,
 }: {
+  agentControls: ReactNode;
   worksheet: Worksheet;
   branchId: string;
   disabled: boolean;
@@ -475,10 +499,10 @@ function PromptForm({
             void submit(e);
         }}
       />
-      <div className="row">
-        <span className="muted small-text hover-only">⌘↵ to send</span>
+      <div className="row agent-actions">
+        {agentControls}
         <span className="grow" />
-        <button type="submit" disabled={disabled || busy || !prompt.trim()}>
+        <button type="submit" title="⌘/Ctrl + Enter to send" disabled={disabled || busy || !prompt.trim()}>
           {hasSnapshot ? "Start next round" : "Send"}
         </button>
       </div>

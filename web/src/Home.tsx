@@ -1,3 +1,5 @@
+import type { AgentChoice, AgentConfig } from "../../shared/agent.ts";
+import { AgentSelector } from "./AgentSelector.tsx";
 import { Connections } from "./Connections.tsx";
 import type { ClaudeMcp } from "../../shared/mcp.ts";
 import { ThemeSelector } from "./ThemeSelector.tsx";
@@ -11,6 +13,10 @@ const EXAMPLE =
   "A web app where a small team plans weekly meals together: anyone can suggest recipes, the team votes, and the app builds one shared shopping list from the winning recipes.";
 
 export function Home() {
+  const [agents, setAgents] = useState<AgentConfig>();
+  const [choice, setChoice] = useState<AgentChoice>();
+  const unavailable = !choice || (choice.provider === "openai" && !!agents?.codexError);
+  const [codexMcp, setCodexMcp] = useState(false);
   const [mcp, setMcp] = useState<ClaudeMcp>(null);
   const [folder, setFolder] = useState("");
   const [sheets, setSheets] = useState<WorksheetSummary[] | null>(null);
@@ -26,12 +32,15 @@ export function Home() {
 
   useEffect(() => {
     let current = true;
-    api.config().then(({ folder, claudeMcp }) => {
-      if (current) setMcp(claudeMcp);
-      if (current) setFolder(folder);
+    api.config().then(({ folder, claudeMcp, agents }) => {
+      if (!current) return;
+      setAgents(agents);
+      setChoice(agents.defaultAgent);
+      setMcp(claudeMcp);
+      setFolder(folder);
       return api.list();
     }).then(
-      (list) => current && setSheets(list),
+      (list) => current && list && setSheets(list),
       (e: Error) => current && setListError(e.message),
     );
     return () => void (current = false);
@@ -58,10 +67,11 @@ export function Home() {
 
   async function start(e: FormEvent) {
     e.preventDefault();
+    if (busy || unavailable) return;
     setBusy(true);
     setError(null);
     try {
-      const { worksheet } = await api.create(prompt, name, mcp);
+      const { worksheet } = await api.create(prompt, name, mcp, choice, choice.provider === "openai" && codexMcp);
       navigate(worksheet);
     } catch (err) {
       setError((err as Error).message);
@@ -112,19 +122,22 @@ export function Home() {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim() && name.trim()) void start(e);
               }}
             />
-            <Connections value={mcp} disabled={busy} save={setMcp} />
-            <div className="row">
+            <div className="row agent-actions">
+              {agents && choice && <AgentSelector config={agents} value={choice} disabled={busy} save={setChoice} />}
+              {choice && (choice.provider === "openai"
+                ? <Connections provider="openai" value={codexMcp} disabled={busy} save={setCodexMcp} />
+                : <Connections provider="claude" value={mcp} disabled={busy} save={setMcp} />)}
+              <span className="grow" />
               <button type="button" className="secondary" disabled={busy} onClick={() => {
                 setCreating(false);
                 setError(null);
               }}>Cancel</button>
-              <span className="grow" />
               {!prompt && (
                 <button type="button" className="secondary" onClick={() => setPrompt(EXAMPLE)}>
                   Use the example
                 </button>
               )}
-              <button type="submit" disabled={busy || !prompt.trim() || !name.trim()}>
+              <button type="submit" disabled={busy || unavailable || !prompt.trim() || !name.trim()}>
                 {busy ? "Starting…" : "Start feature"}
               </button>
             </div>

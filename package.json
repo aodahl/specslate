@@ -1,6 +1,6 @@
 {
   "name": "specslate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Specslate: turn a product prompt into requirements, architecture decisions and wireframes, drawn on a zoomable worksheet",
   "type": "module",
   "engines": {
@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.332",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@xyflow/react": "^13.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -26,7 +27,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -43,7 +43,7 @@
     "dist",
     "rules"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aodahl/specslate.git"

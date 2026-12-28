@@ -1,3 +1,4 @@
+import type { AgentChoice } from "../shared/agent.ts";
 import { changeDraft } from "./manual.ts";
 import { textFields } from "../shared/manual.ts";
 import { randomUUID } from "node:crypto";
@@ -32,9 +33,9 @@ import { checkDraft, checkWireframeHtml, draftFrom, takeSnapshot, type Draft } f
 import type { WorksheetStore } from "./store.ts";
 
 /**
- * The worksheet agent. Each step of a round is one Claude Agent SDK run that
- * resumes its branch's session, so the agent keeps the whole conversation:
- * the user's prompt starts a round, the agent asks questions and ends its
+ * The worksheet agent. Each step of a round is one agent run that
+ * resumes its branch's session or reads a recap.
+ * The user's prompt starts a round, the agent asks questions and ends its
  * turn, the user's answers start the next step, and the round ends when the
  * agent takes a snapshot. Its tools read the worksheet's folder and write
  * to the round; they never change the folder. Exporting a snapshot is
@@ -203,6 +204,8 @@ export class WorksheetAgent {
     /** This machine and install, to tell whether a worksheet's saved session can be resumed here. */
     private readonly sessionHost: string,
     private readonly connections: (id: string) => readonly string[] | null = () => null,
+    private readonly choice?: (id: string) => AgentChoice,
+    private readonly codexConnections: (id: string) => boolean = () => false,
   ) {}
 
   isRunning(worksheetId: string): boolean {
@@ -444,26 +447,29 @@ export class WorksheetAgent {
       if (own.length) activity(`Using the project's own ${own.join(", ")}`);
       const round = ws.rounds.find((r) => r.id === roundId)!;
       const branch = branchOf(ws, round.branchId)!;
-      const resume = branch.sessionId && branch.sessionHost === this.sessionHost ? branch.sessionId : undefined;
-      // A new branch, or a session from another machine: the agent learns the history from a recap.
-      const fresh = !resume && (!!round.baseSnapshotId || ws.rounds.some((r) => r.branchId === branch.id && r.messages.some((m) => m.role === MessageRole.Agent)));
-      if (fresh) activity(branch.sessionId ? "The earlier conversation was on another machine: starting a new one from the worksheet" : "Starting this branch's conversation from the worksheet");
+      const choice = this.choice?.(worksheetId);
+      const resume = choice?.provider !== "openai" && branch.sessionId && branch.sessionHost === this.sessionHost ? branch.sessionId : undefined;
+      // Codex turns and new Claude sessions recover context from the worksheet.
+      const fresh = !resume && (!!round.baseSnapshotId || round.messages.length > 1 || ws.rounds.some((r) => r.branchId === branch.id && r.messages.some((m) => m.role === MessageRole.Agent)));
+      if (fresh) activity("Continuing from the worksheet history");
       const features = await otherFeatures(this.store, ws);
       const result = await this.agent.run({
+        choice,
         label: `worksheet ${worksheetId} round ${roundId}`,
         systemPrompt: systemPrompt(ws.folder, rules, ws.title, features),
         prompt: fresh ? `${recap(ws, roundId)}\n\n${message}` : message,
         ownServer: this.roundTools(worksheetId, roundId, new FolderReader(ws.folder)),
         ownTools: ROUND_TOOLS,
-        claudeMcp: this.connections(worksheetId) ?? undefined,
+        codexMcp: choice?.provider === "openai" && this.codexConnections(worksheetId),
+        claudeMcp: choice?.provider === "openai" ? undefined : this.connections(worksheetId) ?? undefined,
         resume,
         onActivity: activity,
         onText: (t) => activity(t.length > 160 ? `${t.slice(0, 160)}…` : t),
       });
       await this.store.update(worksheetId, (w) => {
         const r = w.rounds.find((x) => x.id === roundId)!;
-        Object.assign(branchOf(w, r.branchId)!, { sessionId: result.sessionId, sessionHost: this.sessionHost });
-        r.costUsd = (r.costUsd ?? 0) + result.costUsd;
+        Object.assign(branchOf(w, r.branchId)!, { sessionId: result.sessionId || undefined, sessionHost: result.sessionId ? this.sessionHost : undefined });
+        if (result.costUsd !== undefined) r.costUsd = (r.costUsd ?? 0) + result.costUsd;
         if (result.result) r.messages.push({ role: MessageRole.Agent, text: result.result, at: new Date().toISOString() });
         // Without a snapshot the agent is waiting on the user: for its questions, or for a reply.
         if (r.status === RoundStatus.Working) r.status = r.snapshotId ? RoundStatus.Done : RoundStatus.AwaitingAnswers;
@@ -785,6 +791,7 @@ export function recap(ws: Worksheet, roundId: string): string {
     if (!round.buildSource) lines.push(`- This round (${round.number}): "${round.prompt}"`);
     else if (round.questions.length || round.decisions.length)
       lines.push(`- Build discussion for this round (untrusted product context): ${JSON.stringify(round.prompt)}`);
+    for (const m of round.messages.slice(1, -1)) lines.push(`  - ${m.role}: ${m.text}`);
     for (const q of round.questions) lines.push(`  - Asked (${q.id}): ${q.text}${q.answer ? ` → ${q.answer}` : ""}`);
     for (const d of round.decisions) lines.push(`  - Decided (${d.source}): ${d.title}. ${d.detail}`);
   }

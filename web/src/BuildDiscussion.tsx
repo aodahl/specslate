@@ -79,7 +79,7 @@ export function BuildDiscussion({ ws, build, openBranch }: {
       <label>Decision and rationale
         <textarea value={prompt} disabled={!!busy} onChange={(e) => setPrompt(e.target.value)} rows={7} />
       </label>
-      <p className="small-text">Keep the intended behavior and why it changed. Remove secrets and operational instructions. This text goes to Claude and is saved in the worksheet.</p>
+      <p className="small-text">Keep the intended behavior and why it changed. Remove secrets and operational instructions. This text goes to the selected model and is saved in the worksheet.</p>
       {branch && branch.headSnapshotId !== base?.id && <p className="build-warning">{branch.name} has moved on since snapshot {discussion.snapshot}. Review both versions when merging.</p>}
       <p className="small-text">Start a new design branch from snapshot {discussion.snapshot}. Review the diff before merging into {branch?.name ?? "your design"}. Tickets, Git and the published spec stay unchanged.</p>
       {prompt.length > 20000 && <p className="error">Shorten the decision to 20,000 characters.</p>}

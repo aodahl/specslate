@@ -13,7 +13,9 @@ import { Builds, ReviewStore } from "./builds.ts";
 import { analyze } from "./buildReview.ts";
 import { newBranch } from "./branches.ts";
 import { branchExportDir } from "../shared/slug.ts";
-import { AgentRunner, type Effort } from "./agentRunner.ts";
+import { codexCatalog } from "./codex.ts";
+import { agentConfig, validAgent } from "./models.ts";
+import { AgentRunner } from "./agentRunner.ts";
 import { checkExportDir, defaultExportDir, exportSnapshot } from "./exporter.ts";
 import { otherFeatures } from "./features.ts";
 import { WorksheetStore } from "./store.ts";
@@ -24,19 +26,28 @@ import { WorksheetAgent } from "./worksheetAgent.ts";
  * worksheet, and the page (built assets or Vite during development).
  */
 
-export async function serve(store: WorksheetStore, root: string, port: number, dev: boolean, claudeMcp?: readonly string[]) {
+export async function serve(store: WorksheetStore, root: string, port: number, dev: boolean, claudeMcp?: readonly string[], host: "127.0.0.1" | "0.0.0.0" = "127.0.0.1") {
   const folder = store.folder;
-  const config = { folder, instance: randomUUID(), claudeMcp: claudeMcp ?? null };
+  const agents = agentConfig(process.env, await codexCatalog());
+  const config = { agents, folder, instance: randomUUID(), claudeMcp: claudeMcp ?? null };
   // Grants belong to this server session, never to a worksheet export or a repository.
   const overrides = new Map<string, ClaudeMcp>();
+  const codexConnections = new Set<string>();
   const connections = (id: string) => overrides.has(id) ? overrides.get(id)! : config.claudeMcp;
-  const runner = new AgentRunner({
-    model: process.env.SPECSLATE_MODEL,
-    effort: (process.env.SPECSLATE_EFFORT || undefined) as Effort | undefined,
-    cwd: folder,
-  });
-  const builds = new Builds((input) => analyze(input, runner, store), undefined, new ReviewStore(store.db), (ws) => otherFeatures(store, ws));
-  const agent = new WorksheetAgent(store, runner, join(root, "rules"), `${hostname()}:${folder}`, connections);
+  const runner = new AgentRunner({ cwd: folder });
+  const choice = (id: string) => {
+    const saved = store.agentChoice(id);
+    if (validAgent(agents, saved)) return saved;
+    // A changed CLI catalog must never silently route an OpenAI worksheet to Claude.
+    if (saved && typeof saved === "object" && "provider" in saved && saved.provider === "openai" &&
+        "model" in saved && typeof saved.model === "string") {
+      const model = agents.models.find(m => m.provider === "openai" && m.model === saved.model);
+      return { provider: "openai" as const, model: saved.model, effort: model?.efforts[0] ?? "medium" as const };
+    }
+    return agents.defaultAgent;
+  };
+  const builds = new Builds((input) => analyze(input, runner, store, choice(input.ws.id)), undefined, new ReviewStore(store.db), (ws) => otherFeatures(store, ws));
+  const agent = new WorksheetAgent(store, runner, join(root, "rules"), `${hostname()}:${folder}`, connections, choice, id => codexConnections.has(id));
   await agent.recover(store.interrupted());
 
   class HttpError extends Error {
@@ -50,7 +61,7 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
 
   /** A worksheet as the page gets it: with whether the agent is running, and the folder's other features. */
   async function view(ws: Worksheet) {
-    return { worksheet: ws, claudeMcp: connections(ws.id), running: agent.isRunning(ws.id), features: await otherFeatures(store, ws) };
+    return { agents, choice: choice(ws.id), worksheet: ws, claudeMcp: connections(ws.id), codexMcp: codexConnections.has(ws.id), running: agent.isRunning(ws.id), features: await otherFeatures(store, ws) };
   }
 
   async function body<T>(req: IncomingMessage): Promise<T> {
@@ -103,15 +114,20 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
       throw new HttpError(409, "Specslate restarted. Reload this tab before making changes.");
     if (path === "/api/worksheets" && method === "GET") return send(res, 200, await store.list());
     if (path === "/api/worksheets" && method === "POST") {
-      const b = await body<{ title?: string; prompt?: string; claudeMcp?: unknown }>(req);
+      const b = await body<{ title?: string; prompt?: string; choice?: unknown; claudeMcp?: unknown; codexMcp?: unknown }>(req);
       const prompt = str(b.prompt, "A prompt");
       const title = str(b.title, "A feature name", 120);
       const exportDir = defaultExportDir(title);
       const clash = (await store.list()).find((s) => s.title.toLowerCase() === title.toLowerCase() || s.exportDir === exportDir);
       if (clash) throw new HttpError(409, `This folder already has a feature "${clash.title}". Open it, or choose another name.`);
       if (b.claudeMcp !== undefined && !validMcp(b.claudeMcp)) throw new HttpError(400, "Invalid Claude MCP permissions.");
+      if (b.codexMcp !== undefined && typeof b.codexMcp !== "boolean") throw new HttpError(400, "Invalid Codex MCP setting.");
+      const selected = b.choice === undefined ? agents.defaultAgent : b.choice;
+      if (!validAgent(agents, selected)) throw new HttpError(400, "Invalid model or reasoning effort.");
       const ws = await store.create(title, exportDir);
+      store.setAgent(ws.id, selected);
       if (b.claudeMcp !== undefined) overrides.set(ws.id, b.claudeMcp);
+      if (b.codexMcp) codexConnections.add(ws.id);
       await act(() => agent.startRound(ws.id, MAIN_BRANCH, prompt));
       return send(res, 201, await view(await store.get(ws.id)));
     }
@@ -155,13 +171,23 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
       res.writeHead(204).end();
       return;
     }
+    if (sub === "/agent" && method === "POST") {
+      const selected = await body<unknown>(req);
+      if (!validAgent(agents, selected)) throw new HttpError(400, "Invalid model or reasoning effort.");
+      if (agent.isRunning(id)) throw new HttpError(409, "Wait for the agent to finish before changing models.");
+      store.setAgent(id, selected);
+      return send(res, 200, choice(id));
+    }
     if (sub === "/mcp" && method === "POST") {
-      const { claudeMcp } = await body<{ claudeMcp?: unknown }>(req);
-      if (!validMcp(claudeMcp)) throw new HttpError(400, "Invalid Claude MCP permissions.");
+      const { claudeMcp, codexMcp } = await body<{ claudeMcp?: unknown; codexMcp?: unknown }>(req);
+      if (codexMcp === undefined ? !validMcp(claudeMcp) : typeof codexMcp !== "boolean" || claudeMcp !== undefined)
+        throw new HttpError(400, "Invalid MCP settings.");
       if (agent.isRunning(id)) throw new HttpError(409, "Wait for the agent to finish before changing connections.");
-      overrides.set(id, claudeMcp);
+      if (validMcp(claudeMcp)) overrides.set(id, claudeMcp);
+      else if (codexMcp) codexConnections.add(id);
+      else codexConnections.delete(id);
       store.refresh(id);
-      return send(res, 200, { claudeMcp });
+      return send(res, 200, { claudeMcp, codexMcp });
     }
     if (sub === "/events" && method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -328,12 +354,16 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
     }
   }
 
+  const machine = hostname().toLowerCase();
+  const networkNames = host === "0.0.0.0" ? [machine, machine.split(".")[0] + ".local"] : [];
+  const allowedHosts = new Set(["localhost", host, ...networkNames]);
   const vite = !dev
     ? null
-    : await (await import("vite")).createServer({ root, server: { middlewareMode: true, fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.specslate/**"] } }, appType: "spa" });
+    : await (await import("vite")).createServer({ root, server: { middlewareMode: true, allowedHosts: networkNames, fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.specslate/**"] } }, appType: "spa" });
 
   const server = createServer((req, res) => {
-    if (!/^((127\.0\.0\.1)|localhost)(:\d+)?$/.test(req.headers.host ?? "")) {
+    const requestedHost = req.headers.host?.toLowerCase().replace(/:\d+$/, "");
+    if (!requestedHost || (!allowedHosts.has(requestedHost) && requestedHost !== req.socket.localAddress)) {
       res.writeHead(403).end();
       return;
     }
@@ -356,7 +386,7 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
   });
 
   if (vite) server.once("close", () => void vite.close());
-  server.listen(port, "127.0.0.1");
+  server.listen(port, host);
   await once(server, "listening");
   return server;
 }

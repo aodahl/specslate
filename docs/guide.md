@@ -10,7 +10,11 @@
 - **Shared setup** uses `specslate init --shared`. Review and commit the root `specslate.toml` and `.specslate/rules/` to share project settings and writing rules. Existing custom rules are preserved. For a personal project the command previews promotion. Run `specslate init --shared --yes` to apply it. Worksheet data stays local.
 - **Local preferences** go in ignored `.specslate/local.toml`. Set `port = 8796` to override the default. The CLI flag takes precedence over `PORT`, which takes precedence over that preference.
 
-From another terminal in the same project root, run `specslate status` to print the live URL, including the port selected by `--port 0`. The default port is `8795`. Run `specslate down` to stop the server, or press Ctrl+C in the terminal running `specslate up`.
+To connect from another device on a trusted network, run `specslate up --host 0.0.0.0`. Open `http://<server-ip>:8795` using the server’s IPv4 address and the selected port. Startup lists the network URLs. `specslate status` prints the local loopback URL. You can also use the machine’s hostname or its `.local` name if your device resolves it. **Specslate has no login.** Anyone who can reach the port can access worksheets and run agents.
+
+Run `specslate up -d` (or `specslate up --detach`) to start in the background. It prints the URL when ready and returns control to your terminal. You can then close the terminal.
+
+From the same project root, run `specslate status` to print the live URL, including the port selected by `--port 0`. The default port is `8795`. Run `specslate down` to stop the server, or press Ctrl+C if you started it in the foreground.
 
 Stop the server before using these maintenance commands.
 
@@ -22,6 +26,23 @@ Stop the server before using these maintenance commands.
 - **The agent reads it.** Before asking questions, it looks through the folder (READMEs, docs, specs from earlier exports and, where needed, code) to reuse its terms and fit the technology already in use. It reads through specslate's own read-only tools (`list_files`, `read_file`, `search_files`), which stay inside the folder: they don't follow links out of it, skip dependency and build folders (`node_modules`, `dist`, `.git`, …), and don't open files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, …). By default, the agent has no other file, shell or web tools, and none of your Claude Code MCP servers, settings, CLAUDE.md files or hooks.
 - **It can bring its own writing rules** (see below).
 - **Publish spec** and filing Autobuild tickets share one specification folder per feature on the selected local Git branch.
+
+### Model and reasoning
+
+Tap the Claude or OpenAI icon when starting a feature or between turns in worksheet chat. Choose a provider, model and reasoning level, then tap **Apply**. Each worksheet saves its choice locally for all branches and build reviews. Higher effort can take longer and cost more. When you change models, the selector limits effort to the options available for that model.
+
+- **Claude** uses your Claude Code sign-in and can resume a local conversation. The picker includes Opus 5.6, Opus 5.5, Sonnet 5.5, Fable 5.2, Fable 5.1 and Fable 5. Model access depends on your account. The default is Opus 5.5 at medium effort.
+- **Codex CLI** uses your [ChatGPT sign-in](https://developers.openai.com/codex/auth) and the usage limits of your plan. Install or update with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Check `codex login status` in the shell that starts Specslate. Specslate rejects API-key sessions. Leave your CLI signed in while using Codex.
+
+Specslate reads the available Codex models and supported reasoning levels at startup. Restart Specslate after installing Codex or changing accounts. If a saved model is unavailable, choose another in worksheet chat. This integration uses the experimental Codex app-server protocol and was tested with Codex CLI 0.177.4.
+
+Switching providers sends worksheet context to the newly selected provider, including earlier decisions and answers. Each Codex step uses an ephemeral read-only thread with a worksheet recap and access to the saved draft through Specslate tools. Personal Claude connections are available only with Claude.
+
+### OpenAI MCP connections
+
+With an OpenAI model selected, choose **OpenAI MCP · Off** on **New feature** or in worksheet chat. Check **Use OpenAI MCP for this worksheet** and save. Codex can start the MCP servers enabled in your Codex CLI settings. Only enable connections you trust. Tools may send data or change external systems without asking.
+
+Access starts off and applies to all worksheet branches from the next turn until you turn it off or restart Specslate. Earlier messages can still contain retrieved information. Claude permissions are separate. Build reviews stay isolated.
 
 ### Claude MCP connections
 
@@ -78,7 +99,7 @@ If there is no local Git branch, **Export files without Git** still writes a sta
 Choose **Prepare build** on a completed snapshot. You can use an earlier snapshot by unravelling its group. No manual export is required.
 
 1. Open the root of a Git repository with a commit and a [local Autobuild 2.x board](https://www.autobuild.run/docs/getting-started/). Initialize the board with `ab init` in that repository if needed. Make the trusted `ab` executable available on the Specslate server's PATH, or point `SPECSLATE_AB` at its absolute path, such as the project's `node_modules/.bin/ab`. Specslate never starts the Autobuild supervisor.
-2. Choose a local Git branch and click **Review changes**. This uses a separate Claude session. It reads the selected commit, criteria, active architecture decisions, wireframe context, linked documents, decisions from the snapshot's ancestry and board tickets on that target. Uncommitted changes and raw chat are excluded. Review relies on code inspection. It does not run the project's tests.
+2. Choose a local Git branch and click **Review changes**. This uses a separate run of the selected model. It reads the selected commit, criteria, active architecture decisions, wireframe context, linked documents, decisions from the snapshot's ancestry and board tickets on that target. Uncommitted changes and raw chat are excluded. Review relies on code inspection. It does not run the project's tests.
 3. Check coverage, open questions and proposed ticket bodies. Existing work can be preserved or linked to a ticket. For an earlier ticket with changed scope, inspect the proposed revision or resolve the flagged conflict in Autobuild. Removed requirements are flagged for discussion. To specify a removal, describe the expected new behavior in a follow-up round.
 4. Select the changes to apply. The submit button shows which operations will run. Specslate publishes the snapshot locally before writing tickets. Selecting a dependent also selects its proposed prerequisites. New tickets start in triage. Only local ticket sources are supported.
 
@@ -119,7 +140,7 @@ Build checks alone cannot verify individual acceptance criteria. Prepare build u
 
 1. In **Builds**, expand **Build discussion** under a build attempt. Tickets still in triage have no build conversation yet.
 2. Choose **Propose spec update** on a message. A threaded reply includes the original question when available. Edit the decision and its rationale, removing secrets and irrelevant details.
-3. Choose **Start proposal round** to send the reviewed text to Claude and save it in the worksheet. Specslate opens a separate design branch from the snapshot used by the build, even if the design has advanced. Opening the same message again takes you back to its proposal.
+3. Choose **Start proposal round** to send the reviewed text to the selected model and save it in the worksheet. Specslate opens a separate design branch from the snapshot used by the build, even if the design has advanced. Opening the same message again takes you back to its proposal.
 4. Answer any questions and review the document and wireframe changes. To accept, switch to the destination design branch and choose **Merge…**. To leave the design unchanged, leave the proposal unmerged.
 
 The round links back to its source build and message. Publishing and ticket filing remain separate actions. Answer the builder and reconcile any outstanding work in Autobuild.
@@ -134,7 +155,7 @@ Choose **Review changes** and select a document to see its differences from the 
 
 Choose **Create snapshot** to record all edits together. You can edit the summary and fold minor wording changes into the previous iteration. Manual snapshots leave the wireframes unchanged. Check related documents and wireframes when an edit changes behaviour.
 
-Sending a prompt records pending edits as a separate snapshot before Claude starts. Publishing or preparing a build at the head lets you record edits first or use the existing snapshot alone. Create a snapshot or discard pending edits on both branches before merging. Branching from a snapshot always uses the recorded version.
+Sending a prompt records pending edits as a separate snapshot before the agent starts. Publishing or preparing a build at the head lets you record edits first or use the existing snapshot alone. Create a snapshot or discard pending edits on both branches before merging. Branching from a snapshot always uses the recorded version.
 
 ## History and branches
 
@@ -168,8 +189,8 @@ Every document and wireframe can show what changed since the snapshot before it.
 | Variable | Default | |
 | --- | --- | --- |
 | `SPECSLATE_AB` | `ab` | Path to a trusted Autobuild 2.x CLI for local ticket handoffs |
-| `SPECSLATE_MODEL` | `claude-opus-5-5` | Agent model |
-| `SPECSLATE_EFFORT` | `medium` | Agent effort |
+| `SPECSLATE_MODEL` | `claude-opus-5-5` | Default model ID, such as `gpt-6.2-sol` for Codex |
+| `SPECSLATE_EFFORT` | `medium` | Default reasoning effort |
 | `PORT` | `8795` | |
 
 `npm test` runs the tests and `npm run typecheck` checks types. `npm run build` then `npm start` serves the built page instead of Vite's dev server.

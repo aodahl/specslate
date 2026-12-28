@@ -209,8 +209,78 @@ input:focus {
 .new-sheet > label {
   font-weight: 600;
 }
-.new-sheet select {
-  width: 220px;
+.agent-actions { flex-wrap: wrap; gap: 6px; }
+.agent-actions .connections button { min-height: 34px; }
+.agent-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 8px;
+}
+.agent-trigger:hover:not(:disabled) { background: var(--neutral-soft); border-color: var(--outline); }
+.agent-mark.openai { filter: var(--openai-filter, none); }
+:root[data-theme="dark"] { --openai-filter: invert(1); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --openai-filter: invert(1); }
+}
+.agent-dialog {
+  width: min(376px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 14px 50px rgb(0 0 0 / 18%);
+}
+.agent-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+.agent-options { display: grid; gap: 16px; padding: 18px; font-size: 13px; overflow-wrap: anywhere; }
+.agent-options h2 { font-size: 16px; }
+.agent-options select { display: block; margin-top: 6px; width: 100%; height: 42px; font-size: 16px; }
+.agent-options > * { min-width: 0; }
+.agent-options .row { justify-content: flex-end; }
+.agent-options .row button { min-height: 38px; }
+.agent-segments {
+  display: flex;
+  border-radius: 9px;
+  padding: 3px;
+  background: var(--neutral-soft);
+  gap: 2px;
+}
+.agent-efforts { margin-top: 6px; font-size: 12px; }
+.agent-segments button {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--secondary-ink);
+  background: transparent;
+  border-color: transparent;
+  padding: 2px;
+  overflow-wrap: normal;
+}
+.agent-segments button:hover { background: var(--line); }
+.agent-segments button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+@media (pointer: coarse) {
+  .agent-trigger, .agent-options button, .agent-options .row button { min-height: 44px; }
+}
+@media (max-width: 370px) {
+  .agent-options { padding: 12px; }
+  .chat .mcp-provider { display: none; }
+  .agent-actions button[type=submit] { padding-inline: 9px; }
+  .agent-efforts { flex-wrap: wrap; }
+  .agent-efforts button { flex-basis: 29%; }
 }
 .new-sheet .row {
   flex-wrap: wrap;
@@ -1830,7 +1900,6 @@ a.button.small {
 .manual-scroll textarea { field-sizing: content; min-height: 42px; max-height: 40dvh; margin-top: 4px; }
 .manual-document { display: block; width: 100%; text-align: left; margin-bottom: 10px; }
 
-.chat > .connections { padding: 6px 14px; border-top: 1px solid var(--line); }
 .connections-dialog {
   width: min(440px, 92vw);
   padding: 22px;

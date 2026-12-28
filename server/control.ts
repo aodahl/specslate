@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { lstatSync, unlinkSync } from "node:fs";
 import type { Server } from "node:http";
+import { networkInterfaces } from "node:os";
 import { connect, createServer } from "node:net";
 
 // Keep control traffic off the browser-facing port. A relative Unix socket
@@ -32,7 +33,14 @@ export async function listenForCommands(server: Server) {
   });
   control.listen(pipe);
   await once(control, "listening");
-  console.log(`Specslate on ${url}`);
+  const lines = [`Specslate on ${url}`];
+  if (address.address === "0.0.0.0") {
+    lines.push(`Listening on 0.0.0.0:${address.port}`);
+    for (const iface of Object.values(networkInterfaces()).flat()) {
+      if (iface?.family === "IPv4" && !iface.internal) lines.push(`Network: http://${iface.address}:${address.port}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 export async function runCommand(command: "status" | "down") {

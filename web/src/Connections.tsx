@@ -2,11 +2,16 @@ import { useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { validMcp, type ClaudeMcp } from "../../shared/mcp.ts";
 
-export function Connections({ value, disabled, save }: {
-  value: ClaudeMcp;
-  disabled: boolean;
-  save: (value: ClaudeMcp) => void | Promise<unknown>;
-}) {
+type ConnectionProps = { disabled: boolean } & (
+  | { provider: "claude"; value: ClaudeMcp; save: (value: ClaudeMcp) => void | Promise<unknown> }
+  | { provider: "openai"; value: boolean; save: (value: boolean) => void | Promise<unknown> }
+);
+
+export function Connections(props: ConnectionProps) {
+  const { disabled } = props;
+  const codex = props.provider === "openai";
+  const provider = codex ? "OpenAI" : "Claude";
+  const connected = codex ? props.value : props.value !== null;
   const dialog = useRef<HTMLDialogElement>(null);
   const [enabled, setEnabled] = useState(false);
   const [grants, setGrants] = useState("");
@@ -14,8 +19,8 @@ export function Connections({ value, disabled, save }: {
   const [error, setError] = useState("");
 
   function open() {
-    setEnabled(value !== null);
-    setGrants(value?.join(", ") ?? "");
+    setEnabled(connected);
+    setGrants(codex ? "" : props.value?.join(", ") ?? "");
     setError("");
     dialog.current?.showModal();
   }
@@ -27,7 +32,8 @@ export function Connections({ value, disabled, save }: {
     if (!validMcp(next)) return setError("Enter server or server__tool names without the mcp__ prefix.");
     setBusy(true);
     try {
-      await save(next);
+      if (codex) await props.save(enabled);
+      else await props.save(next);
       dialog.current?.close();
     } catch (e) {
       setError((e as Error).message);
@@ -39,18 +45,21 @@ export function Connections({ value, disabled, save }: {
   return (
     <div className="connections">
       <button type="button" className="secondary small" disabled={disabled} onClick={open} aria-haspopup="dialog">
-        Claude MCP · {value === null ? "Off" : "On"}
+        <span className="mcp-provider">{provider} </span>MCP · {connected ? "On" : "Off"}
       </button>
       {createPortal(
-        <dialog className="connections-dialog" ref={dialog} aria-label="Claude connections">
+        <dialog className="connections-dialog" ref={dialog} aria-label={provider + " connections"}>
           <form onSubmit={apply}>
-            <h2>Claude connections</h2>
+            <h2>{provider} connections</h2>
             <label>
               <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
-              Use Claude MCP for this worksheet
+              Use {provider} MCP for this worksheet
             </label>
             <p>Applies to every branch until Specslate restarts. Build reviews stay isolated.</p>
-            {enabled && <>
+            {enabled && codex && (
+              <p>Codex can start all enabled MCP servers in your Codex CLI settings. Their tools can send data outside this folder or make changes without asking.</p>
+            )}
+            {enabled && !codex && <>
               <p>Claude loads your user settings and can start MCP servers. Trusted tools can send data outside this folder or make changes without asking.</p>
               <label>Additional permissions (optional)
                 <input value={grants} placeholder="docs__search, issues__lookup" onChange={e => setGrants(e.target.value)} />

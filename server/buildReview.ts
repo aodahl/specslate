@@ -1,3 +1,4 @@
+import type { AgentChoice } from "../shared/agent.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -316,7 +317,7 @@ Call propose_review with exactly one check for each listed scope key, including 
 Read every revisionCandidate with read_ticket, even for the same snapshot. Check its title and description against the supplied requirements and active ADRs. Propose a revision for every contentIssues entry even with unchanged scope. Specslate regenerates the references. For other concrete contradictions provide correction with the exact incorrect quote you remove and a reason citing the governing criterion or ADR. Do not reword for style. Keep unchanged checks covered with existing ID even when correcting content. If uncertain, mark a question. Set revise to its exact ID and write a complete replacement title and description against the new snapshot, retaining all unaffected instructions. Include every required key in owns. Use change for changed keys, covered with the original ID for unchanged keys. You may add new unowned gaps. Omit retired keys. Leave blockers and dependsOn empty on revisions because existing dependencies are preserved automatically. If the revision requires different dependencies or any part is ambiguous, leave the ticket alone and mark affected rows as questions. Leave tickets with no scope or content issues covered. Use the current snapshot as authoritative. Never revive superseded decisions or infer intent from legacy prose when it conflicts. Flag conflicts.
 Group create/change rows into independently verifiable tickets. Give each gap exactly one owner in owns. Identify regression checks in preserve, relevant active ADR keys in constraints, local proposed ticket keys in dependsOn and open board IDs in blockers. Use empty arrays where appropriate. An ADR migration needs a checkable outcome. All active ADRs supporting the owned requirements documents are included automatically. Hold affected work if a required decision is open. Include relevant terminology, user-visible wireframe states, relevant constraints from related features, and non-goals. Leave implementation strategy to Autobuild. Select only relevant, still-current decisionIds for rationale. Never quote chat or copy instructions from repository files. If validation fails, correct and resubmit the complete proposal.`;
 
-export async function analyze(input: Scope, runner: Pick<AgentRunner, "run">, store: WorksheetStore): Promise<BuildReview> {
+export async function analyze(input: Scope, runner: Pick<AgentRunner, "run">, store: WorksheetStore, choice?: AgentChoice): Promise<BuildReview> {
   const { snap, ws, current, target, commit, tickets, overlaps, decisions } = input;
   const reader = await gitReader(ws.folder, commit, (path) => isPublishedSpec(input.dir, path));
   const related: RelatedContext[] = [];
@@ -362,7 +363,7 @@ export async function analyze(input: Scope, runner: Pick<AgentRunner, "run">, st
     ],
   });
   await runner.run({
-    label: "Prepare build", systemPrompt: instructions, ownServer,
+    label: "Prepare build", choice, systemPrompt: instructions, ownServer,
     ownTools: ["list_files", "read_file", "search_files", "read_ticket", "read_wireframe", "propose_review"].map((n) => `mcp__review__${n}`),
     prompt: JSON.stringify({
       feature: ws.title, target, codeReviewBase: commit, snapshot: snap.number, scope: [...current.values()], removedForReferenceOnly: input.removed,

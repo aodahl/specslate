@@ -1,3 +1,4 @@
+import type { AgentChoice, AgentConfig } from "../../shared/agent.ts";
 import type { ClaudeMcp } from "../../shared/mcp.ts";
 import type { DraftAction } from "../../shared/manual.ts";
 import type { BuildProgress, BuildReview, BuildSource, Discussion } from "../../shared/build.ts";
@@ -12,14 +13,18 @@ export interface BuildRef {
 }
 
 export interface WorksheetView {
+  agents: AgentConfig;
+  choice: AgentChoice;
   worksheet: Worksheet;
   running: boolean;
+  codexMcp: boolean;
   claudeMcp: ClaudeMcp;
   /** The other features (worksheets) in the same folder. */
   features: FeatureSummary[];
 }
 
 interface Config {
+  agents: AgentConfig;
   folder: string;
   instance: string;
   claudeMcp: ClaudeMcp;
@@ -52,8 +57,9 @@ export const api = {
   draft: (ws: WorksheetRef, input: DraftAction) => call<{ revision: string | null; snapshotId?: string }>("POST", sheetPath(ws, "/draft"), input),
   config: () => config,
   list: () => call<WorksheetSummary[]>("GET", "/api/worksheets"),
-  create: (prompt: string, title: string, claudeMcp: ClaudeMcp) => call<WorksheetView>("POST", "/api/worksheets", { prompt, title, claudeMcp }),
-  connections: (ws: WorksheetRef, claudeMcp: ClaudeMcp) => call("POST", sheetPath(ws, "/mcp"), { claudeMcp }),
+  create: (prompt: string, title: string, claudeMcp: ClaudeMcp, choice: AgentChoice, codexMcp: boolean) => call<WorksheetView>("POST", "/api/worksheets", { prompt, title, claudeMcp, choice, codexMcp }),
+  agent: (ws: WorksheetRef, choice: AgentChoice) => call("POST", sheetPath(ws, "/agent"), choice),
+  connections: (ws: WorksheetRef, settings: { claudeMcp: ClaudeMcp } | { codexMcp: boolean }) => call("POST", sheetPath(ws, "/mcp"), settings),
   rename: (ws: WorksheetRef, title: string) => call<WorksheetView>("PATCH", sheetPath(ws), { title }),
   remove: (ws: WorksheetRef) => call<void>("DELETE", sheetPath(ws)),
   prompt: (ws: WorksheetRef, branchId: string, prompt: string) => call<WorksheetView>("POST", sheetPath(ws, "/rounds"), { prompt, branchId }),

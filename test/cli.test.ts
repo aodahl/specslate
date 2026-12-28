@@ -1,8 +1,9 @@
+import { get } from "node:http";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { openDatabase } from "../server/database.ts";
@@ -131,4 +132,52 @@ test("MCP grants need an explicit startup opt-in and accept only MCP names", t =
   assert.match(cli(dir, "up", "--allow-mcp", "docs").stderr, /Usage/);
   assert.match(cli(dir, "up", "--claude-mcp", "--allow-mcp", "docs, Bash").stderr, /SERVER/);
   assert.match(cli(dir, "init", "--claude-mcp").stderr, /Usage/);
+});
+
+test("up --host opts into all IPv4 interfaces and rejects unrelated hostnames", { timeout: 20000 }, async t => {
+  const dir = fixture(t);
+  assert.match(cli(dir, "up", "--host", "invalid").stderr, /Use --host/);
+  assert.match(cli(dir, "status", "--host", "0.0.0.0").stderr, /Usage/);
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), join(root, "server/cli.ts"),
+    "up", "--host", "0.0.0.0", "--port", "0"], { cwd: dir });
+  t.after(() => { child.kill(); });
+  const exited = once(child, "exit");
+  const [line] = await Promise.race([once(child.stdout, "data"), exited]);
+  const url = String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+  assert.ok(url);
+  assert.equal(cli(dir, "status").stdout.trim(), url);
+  assert.ok((await fetch(url + "/api/config")).ok);
+  assert.ok((await fetch(url.replace("127.0.0.1", "127.0.0.2") + "/api/config")).ok);
+  assert.match(String(line), /Listening on 0\.0\.0\.0:\d+/);
+  const requestHost = (host: string) => new Promise<number | undefined>((resolve, reject) => {
+    get(url + "/api/config", { headers: { host } }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on("error", reject);
+  });
+  assert.equal(await requestHost(hostname()), 200);
+  assert.equal(await requestHost(hostname().split(".")[0] + ".local:8795"), 200);
+  assert.equal(await requestHost("untrusted.example"), 403);
+  assert.equal(cli(dir, "down").stdout.trim(), "Stopped");
+  assert.equal((await exited)[0], 0);
+});
+
+test("detached up returns a live URL and reports startup failures", { timeout: 20000 }, async t => {
+  const dir = fixture(t), other = fixture(t);
+  const detached = (cwd: string, ...args: string[]) => spawnSync(process.execPath,
+    ["--import", import.meta.resolve("tsx"), join(root, "server/cli.ts"), "up", ...args],
+    { cwd, encoding: "utf8", timeout: 5000 });
+  t.after(() => { cli(dir, "down"); cli(other, "down"); });
+  assert.match(cli(dir, "init", "-d").stderr, /Usage/);
+  const start = detached(dir, "-d", "--port", "0", "--claude-mcp", "--allow-mcp", "docs");
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stderr, /Claude MCP/);
+  const url = cli(dir, "status").stdout.trim();
+  assert.equal(start.stdout.trim(), `Specslate on ${url}`);
+  assert.deepEqual((await (await fetch(url + "/api/config")).json()).claudeMcp, ["docs"]);
+  const conflict = detached(other, "--detach", "--port", new URL(url).port);
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /EADDRINUSE/);
+  assert.equal(cli(dir, "down").stdout.trim(), "Stopped");
+  assert.equal(cli(dir, "status").status, 1);
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { validMcp } from "../shared/mcp.ts";
 import { listenForCommands, runCommand } from "./control.ts";
-import { spawnSync } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,7 +13,9 @@ import { WorksheetStore } from "./store.ts";
 
 const usage = `Usage: specslate <command>
   init [--shared] [--yes]            Initialize the current project
-  up [--port N] [--claude-mcp]       Serve this project on loopback
+  up [-d] [--port N] [--claude-mcp]  Serve this project (default 127.0.0.1)
+    -d, --detach                     Run in the background and print the URL when ready
+    --host ADDRESS                   Bind to 127.0.0.1 or 0.0.0.0 (all IPv4 interfaces)
     --claude-mcp                     Load personal Claude MCP connections for worksheets
     --allow-mcp SERVER[__TOOL]       Preapprove a server or tool with --claude-mcp (repeatable)
   status                             Print this project’s running URL
@@ -84,22 +86,53 @@ function configure(shared: boolean, yes: boolean) {
   return { port: prefs.port ?? 8795 };
 }
 
+// Keep the IPC channel open until both HTTP and checkout commands are ready.
+const background = process.env.SPECSLATE_DETACHED === "1" && !!process.send;
+if (background) delete process.env.SPECSLATE_DETACHED;
+
+function startDetached() {
+  const child = fork(import.meta.filename, process.argv.slice(2), {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    env: { ...process.env, SPECSLATE_DETACHED: "1" },
+  });
+  return new Promise<string>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => reject(new Error(`Server exited during startup (${signal ?? code}).`)));
+    child.on("message", ({ ready, error }: { ready?: string; error?: string }) => {
+      if (ready === undefined && error === undefined) return;
+      child.disconnect();
+      child.unref();
+      if (ready !== undefined) resolve(ready);
+      else reject(new Error(error));
+    });
+  });
+}
+
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    detach: { type: "boolean", short: "d" },
     shared: { type: "boolean" }, yes: { type: "boolean" }, dev: { type: "boolean" },
     "claude-mcp": { type: "boolean" }, "allow-mcp": { type: "string", multiple: true },
-    help: { type: "boolean", short: "h" }, port: { type: "string" },
+    help: { type: "boolean", short: "h" }, port: { type: "string" }, host: { type: "string" },
   } });
   const [command, destination] = positionals;
   if (!command || values.help) return console.log(usage);
   if (!["init", "up", "status", "down", "backup", "export"].includes(command) ||
       positionals.length !== (command === "export" ? 2 : 1) ||
       ((values.shared || values.yes) && command !== "init") ||
-      ((values.port || values.dev || values["claude-mcp"]) && command !== "up") ||
+      ((values.detach || values.host !== undefined || values.port || values.dev || values["claude-mcp"]) && command !== "up") ||
       (values["allow-mcp"] && !values["claude-mcp"])) throw new Error(usage);
   const claudeMcp = values["claude-mcp"] ? values["allow-mcp"] ?? [] : undefined;
   if (claudeMcp && !validMcp(claudeMcp))
     throw new Error("Use --allow-mcp SERVER or SERVER__TOOL without the mcp__ prefix.");
+  const host = values.host ?? "127.0.0.1";
+  if (host !== "127.0.0.1" && host !== "0.0.0.0") throw new Error("Use --host 127.0.0.1 or --host 0.0.0.0.");
+  if (command === "up" && !background) {
+    if (host === "0.0.0.0") console.warn("Listening on all IPv4 interfaces. Anyone who can reach this port can use Specslate without authentication.");
+    if (claudeMcp) console.warn("Claude MCP is on by default for worksheets. Connected tools can send data and make changes without a prompt.");
+    if (values.detach) return console.log(await startDetached());
+  }
   checkRoot();
   if (command === "status" || command === "down") return runCommand(command);
   ensureDirectory(state);
@@ -126,11 +159,12 @@ async function main() {
     const port = Number(values.port ?? process.env.PORT ?? config.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid port.");
     const { serve } = await import("./main.ts");
-    const server = await serve(store, assets, port, !!values.dev, claudeMcp);
-    if (claudeMcp) console.warn("Claude MCP is on by default for worksheets. Connected tools can send data and make changes without a prompt.");
+    const server = await serve(store, assets, port, !!values.dev, claudeMcp, host);
     server.once("close", () => { db.close(); lock.close(); });
     try {
-      await listenForCommands(server);
+      const ready = await listenForCommands(server);
+      if (background) process.send!({ ready });
+      else console.log(ready);
     } catch (error) {
       server.close();
       throw error;
@@ -142,6 +176,7 @@ async function main() {
 }
 
 main().catch(error => {
+  if (background) return process.send!({ error: error.message }, () => process.exit(1));
   console.error("Specslate:", error.message);
   process.exitCode = 1;
 });

@@ -227,7 +227,7 @@ export function WorksheetPage({ id }: { id: string }) {
               onClose={() => setOpenDoc(null)}
             />
           )}
-          <ChatPanel inert={savingField} claudeMcp={view.claudeMcp} worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
+          <ChatPanel agents={view.agents} choice={view.choice} inert={savingField} claudeMcp={view.claudeMcp} codexMcp={view.codexMcp} worksheet={ws} branchId={branchId} onBranch={setBranch} running={view.running} activity={activity} />
         </div>
         {selection && <DraftDialog ws={ws} selection={selection} close={() => setSelection(null)}
           review={key => {

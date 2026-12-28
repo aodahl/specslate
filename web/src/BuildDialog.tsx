@@ -187,7 +187,7 @@ export function BuildDialog({ ws, snapshotId, publishOnly, onExport, onTrack, on
         {!publishOnly && !review && !busy && !error && (
           <div className="build-intro">
             <h3>Find the work that remains</h3>
-            <p>Claude will compare this snapshot with the selected commit and the board’s tickets. Uncommitted files are excluded. Reviews can correct conflicting instructions and outdated references on unstarted tickets even when this snapshot is unchanged. Reviewing leaves Git and Autobuild unchanged. Submitting tickets commits the full snapshot locally to the selected branch.</p>
+            <p>The selected model will compare this snapshot with the selected commit and the board’s tickets. Uncommitted files are excluded. Reviews can correct conflicting instructions and outdated references on unstarted tickets even when this snapshot is unchanged. Reviewing leaves Git and Autobuild unchanged. Submitting tickets commits the full snapshot locally to the selected branch.</p>
             <p className="muted">Requires an initialized local Autobuild 2.x board.</p>
           </div>
         )}

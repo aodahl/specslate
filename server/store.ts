@@ -1,3 +1,4 @@
+import type { AgentChoice } from "../shared/agent.ts";
 import { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,18 @@ export class WorksheetStore {
 
   constructor(readonly folder: string, readonly db: DatabaseSync) {
     this.events.setMaxListeners(100);
+  }
+
+  agentChoice(id: string): unknown {
+    const row = this.db.prepare("SELECT data FROM records WHERE worksheet=? AND kind='agent-local'").get(id);
+    return row && JSON.parse(String(row.data));
+  }
+
+  setAgent(id: string, { provider, model, effort }: AgentChoice) {
+    this.db.prepare(`INSERT INTO records VALUES (?, 'agent-local', 'agent', 0, ?)
+      ON CONFLICT(worksheet,kind,id) DO UPDATE SET data=excluded.data`)
+      .run(id, JSON.stringify({ provider, model, effort }));
+    this.refresh(id);
   }
 
   interrupted(): string[] {
@@ -93,7 +106,7 @@ export class WorksheetStore {
     if (!this.db.prepare("DELETE FROM worksheets WHERE id=?").run(id).changes) throw new Error(`No worksheet ${id}`);
   }
 
-  /** Refresh connected views after a change to in-memory worksheet settings. */
+  /** Refresh connected views after a change to worksheet settings. */
   refresh(id: string) {
     this.events.emit(`change:${id}`, this.read(id));
   }
