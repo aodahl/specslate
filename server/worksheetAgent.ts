@@ -254,6 +254,7 @@ export class WorksheetAgent {
       const round = await this.addRound(worksheetId, { branchId: targetId, prompt, baseSnapshotId: into.id, mergeSnapshotId: from.id, mergeBranchId: sourceId });
       await this.store.update(worksheetId, (w) => {
         const r = w.rounds.find((x) => x.id === round.id)!;
+        r.fastForward = true;
         const snap = takeSnapshot(into, draftFrom(from), {
           roundId: r.id,
           branchId: targetId,
@@ -435,8 +436,11 @@ export class WorksheetAgent {
 
   private async runStep(worksheetId: string, roundId: string, message: string): Promise<void> {
     const ws = await this.store.get(worksheetId);
+    const choice = this.choice?.(worksheetId);
     await this.store.update(worksheetId, (w) => {
-      w.rounds.find((r) => r.id === roundId)!.lastInput = message;
+      const r = w.rounds.find((r) => r.id === roundId)!;
+      r.lastInput = message;
+      if (choice) (r.steps ??= []).push({ provider: choice.provider, model: choice.model, effort: choice.effort, keys: [] });
     });
     const activity = (line: string) => this.store.activity(worksheetId, line);
     try {
@@ -447,9 +451,9 @@ export class WorksheetAgent {
       if (own.length) activity(`Using the project's own ${own.join(", ")}`);
       const round = ws.rounds.find((r) => r.id === roundId)!;
       const branch = branchOf(ws, round.branchId)!;
-      const choice = this.choice?.(worksheetId);
-      const resume = choice?.provider !== "openai" && branch.sessionId && branch.sessionHost === this.sessionHost ? branch.sessionId : undefined;
-      // Codex turns and new Claude sessions recover context from the worksheet.
+      const claude = !choice || choice.provider === "claude";
+      const resume = claude && branch.sessionId && branch.sessionHost === this.sessionHost ? branch.sessionId : undefined;
+      // Codex and Pi turns and new Claude sessions recover context from the worksheet.
       const fresh = !resume && (!!round.baseSnapshotId || round.messages.length > 1 || ws.rounds.some((r) => r.branchId === branch.id && r.messages.some((m) => m.role === MessageRole.Agent)));
       if (fresh) activity("Continuing from the worksheet history");
       const features = await otherFeatures(this.store, ws);
@@ -461,7 +465,7 @@ export class WorksheetAgent {
         ownServer: this.roundTools(worksheetId, roundId, new FolderReader(ws.folder)),
         ownTools: ROUND_TOOLS,
         codexMcp: choice?.provider === "openai" && this.codexConnections(worksheetId),
-        claudeMcp: choice?.provider === "openai" ? undefined : this.connections(worksheetId) ?? undefined,
+        claudeMcp: claude ? this.connections(worksheetId) ?? undefined : undefined,
         resume,
         onActivity: activity,
         onText: (t) => activity(t.length > 160 ? `${t.slice(0, 160)}…` : t),
@@ -469,7 +473,11 @@ export class WorksheetAgent {
       await this.store.update(worksheetId, (w) => {
         const r = w.rounds.find((x) => x.id === roundId)!;
         Object.assign(branchOf(w, r.branchId)!, { sessionId: result.sessionId || undefined, sessionHost: result.sessionId ? this.sessionHost : undefined });
-        if (result.costUsd !== undefined) r.costUsd = (r.costUsd ?? 0) + result.costUsd;
+        if (result.costUsd !== undefined) {
+          r.costUsd = (r.costUsd ?? 0) + result.costUsd;
+          const step = r.steps?.at(-1);
+          if (step) step.costUsd = result.costUsd;
+        }
         if (result.result) r.messages.push({ role: MessageRole.Agent, text: result.result, at: new Date().toISOString() });
         // Without a snapshot the agent is waiting on the user: for its questions, or for a reply.
         if (r.status === RoundStatus.Working) r.status = r.snapshotId ? RoundStatus.Done : RoundStatus.AwaitingAnswers;
@@ -495,6 +503,10 @@ export class WorksheetAgent {
         if (!r) throw new Error("The round is gone.");
         return change(r, w);
       });
+    const recordWrite = (r: Round, key: string) => {
+      const keys = r.steps?.at(-1)?.keys;
+      if (keys && !keys.includes(key)) keys.push(key);
+    };
     const closed = (r: Round) => (r.snapshotId ? "This round already ended in a snapshot. Reply to the user instead." : null);
     const reading = async (read: () => Promise<string>) => {
       try {
@@ -640,6 +652,7 @@ export class WorksheetAgent {
               const unknown = wireframe.covers.filter((id) => !doc.requirements.some((q) => q.id === id));
               if (unknown.length) return `"${doc.key}" has no ${unknown.join(", ")}.`;
               const i = draft.wireframes.findIndex((w) => w.key === wireframe.key);
+              if (JSON.stringify(draft.wireframes[i]) !== JSON.stringify(wireframe)) recordWrite(r, wireframe.key);
               if (i >= 0) draft.wireframes[i] = wireframe;
               else draft.wireframes.push(wireframe);
               return null;
@@ -660,6 +673,7 @@ export class WorksheetAgent {
               const draft = (r.draft ??= emptyDraft());
               if ([...draft.architecture, ...draft.wireframes].some((d) => d.key === doc.key)) return `The key "${doc.key}" belongs to an architecture document or wireframe.`;
               const i = draft.requirements.findIndex((d) => d.key === doc.key);
+              if (JSON.stringify(draft.requirements[i]) !== JSON.stringify(doc)) recordWrite(r, doc.key);
               if (i >= 0) draft.requirements[i] = doc;
               else draft.requirements.push(doc);
               return null;
@@ -680,6 +694,7 @@ export class WorksheetAgent {
               const draft = (r.draft ??= emptyDraft());
               if ([...draft.requirements, ...draft.wireframes].some((d) => d.key === doc.key)) return `The key "${doc.key}" belongs to a requirements document or wireframe.`;
               const i = draft.architecture.findIndex((a) => a.key === doc.key);
+              if (JSON.stringify(draft.architecture[i]) !== JSON.stringify(doc)) recordWrite(r, doc.key);
               if (i >= 0) draft.architecture[i] = doc;
               else draft.architecture.push(doc);
               return null;

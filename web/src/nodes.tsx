@@ -1,3 +1,4 @@
+import { Generation, ArtifactGeneration } from "./Generation.tsx";
 import { createContext, useContext, useState } from "react";
 import { BaseEdge, EdgeLabelRenderer, Handle, Position, type Edge, type EdgeProps, type NodeProps } from "@xyflow/react";
 import { ChangeKind, DecisionSource, MAIN_BRANCH, RoundStatus, type Worksheet } from "../../shared/model.ts";
@@ -178,8 +179,11 @@ export function SnapshotFrame({ data }: NodeProps<FrameNode>) {
             </button>
           )}
         </div>
-        <div className="frame-summary" title={snapshot.summary}>
-          {hasDraft && <strong className="draft-label">Draft on {branch.name} · </strong>}{snapshot.summary}
+        <div className="generation-row">
+          <div className="frame-summary" title={snapshot.summary}>
+            {hasDraft && <strong className="draft-label">Draft on {branch.name} · </strong>}{snapshot.summary}
+          </div>
+          <Generation round={data.round} />
         </div>
         <div className="muted frame-stats">
           {snapshot.requirements.length} requirements doc{snapshot.requirements.length === 1 ? "" : "s"} · {reqs} user {reqs === 1 ? "story" : "stories"} · {snapshot.architecture.length} architecture doc{snapshot.architecture.length === 1 ? "" : "s"} · {adrs} ADR{adrs === 1 ? "" : "s"}
@@ -340,7 +344,10 @@ export function DocCard({ data }: NodeProps<DocNode>) {
       </div>
       <div className="doc-title">{data.doc.title}</div>
       <div className="doc-line">{firstLine}</div>
-      <div className="doc-stats muted">{stats}</div>
+      <div className="doc-stats muted generation-row">
+        <span title={stats}>{stats}</span>
+        <ArtifactGeneration ws={worksheet} roundId={data.roundId} item={data.doc.key} />
+      </div>
 
       <div className="doc-pop" onClick={(e) => e.stopPropagation()}>
         <div className="doc-title">{data.doc.title}</div>
@@ -410,8 +417,8 @@ export function WireframeCard({ data }: NodeProps<WireframeNode>) {
   const { worksheet } = useActions();
   const { wireframe, roundId, change, documentTitle } = data;
   return (
-    <div className="node wireframe-node nopan" title="Open the wireframe to try it">
-      <div className="wf-thumb" style={{ width: WF_W, height: WF_THUMB_H }}>
+    <div className="node wireframe-node nopan">
+      <div className="wf-thumb" title="Open the wireframe to try it" style={{ width: WF_W, height: WF_THUMB_H }}>
         <iframe
           src={wireframeUrl(worksheet, roundId, wireframe.key, wireframe.html)}
           title={wireframe.title}
@@ -425,6 +432,7 @@ export function WireframeCard({ data }: NodeProps<WireframeNode>) {
       <div className="wf-meta">
         <div className="doc-top">
           <span className="kind kind-wf">Wireframe</span>
+          <ArtifactGeneration ws={worksheet} roundId={roundId} item={wireframe.key} />
           {change && change !== ChangeKind.Unchanged && <span className={`chip chip-${change}`}>{change === ChangeKind.Added ? "New" : "Changed"}</span>}
         </div>
         <div className="doc-title" title={wireframe.summary}>

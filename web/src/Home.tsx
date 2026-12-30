@@ -1,4 +1,5 @@
 import type { AgentChoice, AgentConfig } from "../../shared/agent.ts";
+import { agentUnavailable } from "../../shared/agent.ts";
 import { AgentSelector } from "./AgentSelector.tsx";
 import { Connections } from "./Connections.tsx";
 import type { ClaudeMcp } from "../../shared/mcp.ts";
@@ -15,7 +16,7 @@ const EXAMPLE =
 export function Home() {
   const [agents, setAgents] = useState<AgentConfig>();
   const [choice, setChoice] = useState<AgentChoice>();
-  const unavailable = !choice || (choice.provider === "openai" && !!agents?.codexError);
+  const unavailable = !choice || !agents || agentUnavailable(agents, choice);
   const [codexMcp, setCodexMcp] = useState(false);
   const [mcp, setMcp] = useState<ClaudeMcp>(null);
   const [folder, setFolder] = useState("");
@@ -126,7 +127,7 @@ export function Home() {
               {agents && choice && <AgentSelector config={agents} value={choice} disabled={busy} save={setChoice} />}
               {choice && (choice.provider === "openai"
                 ? <Connections provider="openai" value={codexMcp} disabled={busy} save={setCodexMcp} />
-                : <Connections provider="claude" value={mcp} disabled={busy} save={setMcp} />)}
+                : choice.provider === "claude" && <Connections provider="claude" value={mcp} disabled={busy} save={setMcp} />)}
               <span className="grow" />
               <button type="button" className="secondary" disabled={busy} onClick={() => {
                 setCreating(false);

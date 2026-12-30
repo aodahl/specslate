@@ -13,6 +13,7 @@ import { Builds, ReviewStore } from "./builds.ts";
 import { analyze } from "./buildReview.ts";
 import { newBranch } from "./branches.ts";
 import { branchExportDir } from "../shared/slug.ts";
+import { piCatalog } from "./pi.ts";
 import { codexCatalog } from "./codex.ts";
 import { agentConfig, validAgent } from "./models.ts";
 import { AgentRunner } from "./agentRunner.ts";
@@ -28,7 +29,7 @@ import { WorksheetAgent } from "./worksheetAgent.ts";
 
 export async function serve(store: WorksheetStore, root: string, port: number, dev: boolean, claudeMcp?: readonly string[], host: "127.0.0.1" | "0.0.0.0" = "127.0.0.1") {
   const folder = store.folder;
-  const agents = agentConfig(process.env, await codexCatalog());
+  const agents = agentConfig(process.env, ...await Promise.all([codexCatalog(), piCatalog()]));
   const config = { agents, folder, instance: randomUUID(), claudeMcp: claudeMcp ?? null };
   // Grants belong to this server session, never to a worksheet export or a repository.
   const overrides = new Map<string, ClaudeMcp>();
@@ -38,11 +39,11 @@ export async function serve(store: WorksheetStore, root: string, port: number, d
   const choice = (id: string) => {
     const saved = store.agentChoice(id);
     if (validAgent(agents, saved)) return saved;
-    // A changed CLI catalog must never silently route an OpenAI worksheet to Claude.
-    if (saved && typeof saved === "object" && "provider" in saved && saved.provider === "openai" &&
+    // A changed CLI catalog must never silently route a CLI worksheet to Claude.
+    if (saved && typeof saved === "object" && "provider" in saved && (saved.provider === "openai" || saved.provider === "pi") &&
         "model" in saved && typeof saved.model === "string") {
-      const model = agents.models.find(m => m.provider === "openai" && m.model === saved.model);
-      return { provider: "openai" as const, model: saved.model, effort: model?.efforts[0] ?? "medium" as const };
+      const model = agents.models.find(m => m.provider === saved.provider && m.model === saved.model);
+      return { provider: saved.provider as "openai" | "pi", model: saved.model, effort: model?.efforts[0] ?? "medium" as const };
     }
     return agents.defaultAgent;
   };

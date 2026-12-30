@@ -1,3 +1,5 @@
+import type { AgentChoice } from "./agent.ts";
+
 /**
  * The worksheet's data model, shared by the server and the page.
  *
@@ -207,7 +209,15 @@ export interface ChatMessage {
   at: string;
 }
 
+export interface GenerationStep extends AgentChoice {
+  /** Distinct documents and wireframes written by this invocation. */
+  keys: string[];
+  costUsd?: number;
+}
+
 export interface Round {
+  steps?: GenerationStep[];
+  fastForward?: boolean;
   manual?: boolean;
   buildSource?: import("./build.ts").BuildSource;
   id: string;

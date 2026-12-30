@@ -1,3 +1,4 @@
+import { ArtifactGeneration } from "./Generation.tsx";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Editable, EditingContext, type FieldSession } from "./InlineEdit.tsx";
 import { api } from "./api.ts";
@@ -147,6 +148,7 @@ export function DocPanel({
       <div className="doc-panel-head">
         <span className={`kind ${req ? "kind-req" : "kind-arch"}`}>{req ? "Requirements" : "Architecture"}</span>
         <span className="muted">{working ? "Draft · " + branch!.name : snapshot ? `Snapshot ${snapshot.number}` : "Draft"}</span>
+        <ArtifactGeneration ws={worksheet} roundId={open.roundId} item={open.key} />
         <span className="grow" />
         <button className="secondary small" onClick={() => onExpand(!expanded)}>
           {expanded ? "Side panel" : "Expand"}

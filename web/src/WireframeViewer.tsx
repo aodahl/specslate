@@ -1,3 +1,4 @@
+import { ArtifactGeneration } from "./Generation.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { baseSnapshot, markWireframeChanges, phonePreview, type WireframeChanges } from "./changes.ts";
 import type { Wireframe, Worksheet } from "../../shared/model.ts";
@@ -97,6 +98,7 @@ export function WireframeViewer({
           <div className="wf-viewer-title">
             <div className="node-kicker">Wireframe{snapshot ? ` · snapshot ${snapshot.number}` : " · draft"}</div>
             <h2>{wireframe.title}</h2>
+            <ArtifactGeneration ws={worksheet} roundId={open.roundId} item={open.key} />
             <div className="muted">{doc ? `Depicts ${doc.title}` : wireframe.requirementsKey}</div>
           </div>
           <span className="grow" />

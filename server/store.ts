@@ -83,7 +83,7 @@ export class WorksheetStore {
       put.run(ws.id, kind + "-local", data.id, position, JSON.stringify({ id: data.id, ...local }));
     };
     ws.branches.forEach(({ sessionId, sessionHost, ...branch }, i) => save("branches", i, branch, { sessionId, sessionHost }));
-    ws.rounds.forEach(({ draft, lastInput, costUsd, error, ...round }, i) => save("rounds", i, round, { draft, lastInput, costUsd, error }));
+    ws.rounds.forEach(({ draft, lastInput, costUsd, steps, error, ...round }, i) => save("rounds", i, round, { draft, lastInput, costUsd, steps, error }));
     ws.snapshots.forEach(({ export: publication, ...snap }, i) => save("snapshots", i, snap, { export: publication }));
   }
 

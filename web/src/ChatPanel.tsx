@@ -1,3 +1,5 @@
+import { Generation } from "./Generation.tsx";
+import { agentUnavailable } from "../../shared/agent.ts";
 import { AgentSelector } from "./AgentSelector.tsx";
 import type { AgentChoice, AgentConfig } from "../../shared/agent.ts";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -46,7 +48,7 @@ export function ChatPanel({
   claudeMcp: ClaudeMcp;
   codexMcp: boolean;
 }) {
-  const unavailable = choice.provider === "openai" && (!!agents.codexError || !agents.models.some(m => m.model === choice.model));
+  const unavailable = agentUnavailable(agents, choice);
   const rounds = worksheet.rounds.filter((r) => r.branchId === branchId);
   const current = branchRound(worksheet, branchId);
   const awaiting = !running && current?.status === RoundStatus.AwaitingAnswers;
@@ -70,7 +72,7 @@ export function ChatPanel({
       <AgentSelector config={agents} value={choice} disabled={running} save={value => api.agent(worksheet, value)} />
       {choice.provider === "openai"
         ? <Connections provider="openai" value={codexMcp} disabled={running} save={value => api.connections(worksheet, { codexMcp: value })} />
-        : <Connections provider="claude" value={claudeMcp} disabled={running} save={value => api.connections(worksheet, { claudeMcp: value })} />}
+        : choice.provider === "claude" && <Connections provider="claude" value={claudeMcp} disabled={running} save={value => api.connections(worksheet, { claudeMcp: value })} />}
   </>;
 
   return (
@@ -294,11 +296,7 @@ function RoundTranscript({ round, mergedInto }: { round: Round; mergedInto?: str
           {m.text}
         </div>
       ))}
-      {round.costUsd !== undefined && (
-        <div className="round-cost muted">
-          Claude cost so far ${round.costUsd.toFixed(2)}
-        </div>
-      )}
+      <Generation round={round} />
     </section>
   );
 }

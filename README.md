@@ -6,7 +6,7 @@
 
 Turn a product idea into **user stories, architecture decisions and clickable wireframes** on a versioned canvas.
 
-Describe a feature in chat. Specslate uses Claude Code or Codex CLI to read the project, ask questions and draft a specification. Each round leaves a snapshot you can inspect, compare or branch from.
+Describe a feature in chat. Specslate uses Claude Code, Codex CLI or Pi to read the project, ask questions and draft a specification. Each round leaves a snapshot you can inspect, compare or branch from.
 
 ![Specslate produces a feature specification. Export Markdown and HTML for your own build process or review and file implementation tickets.](docs/images/build-paths.svg)
 
@@ -31,6 +31,7 @@ Use Node.js 22.13+ and npm. Choose one provider before starting Specslate.
 
 - **Claude Code** — Sign in to Claude Code.
 - **Codex CLI** — Install with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Specslate requires a ChatGPT sign-in for Codex and rejects API-key sessions.
+- **Pi** — Install [Pi](https://pi.dev/), run `pi auth login <provider>` or configure an API key, and check `pi --list-models`. Restart Specslate after changing Pi accounts or models.
 
 From the root of the project you want to design, start Specslate without a global install.
 
@@ -45,7 +46,7 @@ npm install -g specslate
 specslate up
 ```
 
-Open the printed URL and choose **New feature**. Claude is the default. To use Codex, click the Claude icon, select **OpenAI**, choose a model and reasoning effort, then click **Apply**. Describe the behaviour you want. The server listens on loopback by default. Use `specslate up --port 0` for an available port.
+Open the printed URL and choose **New feature**. Claude is the default. To switch, click the Claude icon, select **OpenAI** for Codex or **Pi** for Pi, choose a model and reasoning effort, then click **Apply**. Describe the behaviour you want. The server listens on loopback by default. Use `specslate up --port 0` for an available port.
 
 To connect from another device on a trusted network, run `specslate up --host 0.0.0.0`. Open `http://<server-ip>:8795` using the server’s IPv4 address and the selected port. Startup lists the network URLs. `specslate status` prints the local loopback URL. You can also use the machine’s hostname or its `.local` name if your device resolves it. **Specslate has no login.** Anyone who can reach the port can access worksheets and run agents.
 
@@ -53,7 +54,7 @@ Run `specslate up -d` (or `specslate up --detach`) to start in the background. I
 
 From the same project root, run `specslate status` to print the live URL, including the port selected by `--port 0`. The default port is `8795`. Run `specslate down` to stop the server, or press Ctrl+C if you started it in the foreground.
 
-**Model and reasoning.** Click the Claude or OpenAI icon in worksheet chat to [change providers, models or reasoning effort](https://specslate.alexdahl.ca/#model-and-reasoning) between turns. Your choice applies to all branches and build reviews for that worksheet. Switching providers shares earlier decisions and answers with the new provider on the next turn.
+**Model and reasoning.** Click the provider icon in worksheet chat to [change providers, models or reasoning effort](https://specslate.alexdahl.ca/#model-and-reasoning) between turns. Your choice applies to all branches and build reviews for that worksheet. Switching providers shares earlier decisions and answers with the new provider on the next turn.
 
 **OpenAI connections.** Choose **OpenAI MCP · Off** on **New feature** or in worksheet chat to [use the MCP servers enabled in your Codex CLI settings](https://specslate.alexdahl.ca/#openai-mcp-connections). Access is off by default and resets when Specslate restarts.
 
